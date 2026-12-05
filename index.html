@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f6f3ed">
   <meta name="description" content="오늘 동네 빵집에 남아 있는 빵을 확인해 보세요.">
+  <link rel="icon" type="image/png" href="assets/brand-pin.png">
+  <link rel="apple-touch-icon" href="assets/brand-pin.png">
   <title>빵지도 — 오늘의 빵을 먼저 확인해요</title>
   <style>
     :root{--paper:#f6f3ed;--card:#fffefa;--ink:#28221d;--muted:#827970;--line:#e8e1d7;--orange:#dc7042;--orange-dark:#aa4c25;--green:#417355;--green-bg:#eaf2e9;--red:#a14836;--shadow:0 8px 25px #43301b0a}
@@ -30,7 +32,7 @@
     :root{--paper:#f4f2ed;--card:#fff;--ink:#29251f;--muted:#716a60;--line:#e6e1d8;--orange:#b85d34;--green:#33734d;--shadow:0 5px 18px #392c1a0d}
     body{font-family:"Apple SD Gothic Neo","Malgun Gothic",sans-serif;word-break:keep-all;overflow-wrap:break-word}
     header{background:#fbfaf7;border-bottom-color:#e7e2d9}
-    .brand{font-size:19px;letter-spacing:-.6px}.brand-icon{background:#a74f2c;color:#fff4e8;border-radius:50%}
+    .brand{font-size:19px;letter-spacing:-.6px}.brand-icon{width:40px;height:40px;flex:none;background:transparent;border-radius:50%;overflow:hidden}.brand-icon img{display:block;width:100%;height:100%;object-fit:cover}
     .mode-button{border-color:#ddd5c9;background:#fff;border-radius:999px;padding:9px 16px;font-size:14px}
     main{padding-top:30px}
     .hero{min-height:320px;border:1px solid #e3d8c9;border-radius:22px;background:#eee5d9;color:#302920}
@@ -75,7 +77,7 @@
 </head>
 <body data-page="customer">
   <header><div class="shell top">
-    <a class="brand" href="#" aria-label="빵지도 홈"><span class="brand-icon">ㅃ</span><span>빵지도</span></a>
+    <a class="brand" href="index.html" aria-label="빵지도 홈"><span class="brand-icon"><img src="assets/brand-pin.png" alt=""></span><span>빵지도</span></a>
     <div class="nav"><span class="nav-note">오늘, 동네에서 만나는 갓 구운 빵</span><a class="mode-button" id="modeButton" href="owner.html">점주 페이지</a></div>
   </div></header>
   <main class="shell">
