@@ -1,0 +1,63 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function ownsStore(storeId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/stores/$(storeId))
+        && get(/databases/$(database)/documents/stores/$(storeId)).data.ownerUid == request.auth.uid;
+    }
+    function publishedStore(storeId) {
+      return exists(/databases/$(database)/documents/stores/$(storeId))
+        && get(/databases/$(database)/documents/stores/$(storeId)).data.published == true;
+    }
+    function validBread() {
+      return request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 24
+        && request.resource.data.price is number
+        && request.resource.data.price >= 0
+        && request.resource.data.price <= 1000000
+        && request.resource.data.qty is int
+        && request.resource.data.qty >= 0
+        && request.resource.data.qty <= 10000
+        && request.resource.data.status in ['selling', 'baking', 'soldout', 'closed'];
+    }
+
+    match /stores/{storeId} {
+      allow get: if (signedIn() && request.auth.uid == storeId)
+        || resource.data.published == true;
+      allow list: if resource.data.published == true;
+      allow create: if signedIn()
+        && request.auth.uid == storeId
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.published is bool;
+      allow update: if signedIn()
+        && request.auth.uid == storeId
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.published is bool;
+      allow delete: if false;
+
+      match /breads/{breadId} {
+        allow read: if publishedStore(storeId) || ownsStore(storeId);
+        allow create, update: if ownsStore(storeId) && validBread();
+        allow delete: if ownsStore(storeId);
+      }
+
+      match /feedback/{feedbackId} {
+        allow read: if ownsStore(storeId)
+          || (signedIn() && resource.data.authorUid == request.auth.uid);
+        allow create: if publishedStore(storeId)
+          && signedIn()
+          && request.resource.data.authorUid == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 120;
+        allow update, delete: if false;
+      }
+    }
+  }
+}
