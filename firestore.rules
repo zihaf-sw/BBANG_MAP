@@ -1,0 +1,131 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Stores: public name/address and freshness policy; provisioned by a trusted operator.
+    // Members: uid and role (staff/admin); provisioned by a trusted operator.
+    // Inventory: name, internal qty, reserved/secured counts, status, timestamps, event ID.
+    // Public breads: name, price, art index, availability, last confirmation time; never qty.
+    // Stock logs: immutable actor, action, amount, before/after and server time.
+    function signedIn() { return request.auth != null; }
+    function memberPath(storeId) {
+      return /databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid);
+    }
+    function member(storeId) {
+      return signedIn() && exists(memberPath(storeId))
+        && get(memberPath(storeId)).data.role in ['staff', 'admin'];
+    }
+    function published(storeId) {
+      return exists(/databases/$(database)/documents/stores/$(storeId))
+        && get(/databases/$(database)/documents/stores/$(storeId)).data.published == true;
+    }
+    function inventoryPath(storeId, breadId) {
+      return /databases/$(database)/documents/stores/$(storeId)/inventory/$(breadId);
+    }
+    function publicPath(storeId, breadId) {
+      return /databases/$(database)/documents/stores/$(storeId)/publicBreads/$(breadId);
+    }
+    function logPath(storeId, eventId) {
+      return /databases/$(database)/documents/stores/$(storeId)/stockLogs/$(eventId);
+    }
+    function availability(inventory) {
+      return inventory.status == 'selling' && inventory.qty > 0 ? 'available'
+        : inventory.status == 'soldout' || inventory.qty == 0 ? 'soldout' : 'check';
+    }
+    function validInventory(data) {
+      return data.keys().hasAll(['name', 'qty', 'reservedQty', 'securedQty', 'status', 'updatedAt', 'lastEventId'])
+        && data.keys().hasOnly(['name', 'qty', 'reservedQty', 'securedQty', 'status', 'updatedAt', 'lastEventId'])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 24
+        && data.qty is int && data.qty >= 0 && data.qty <= 10000
+        && data.reservedQty is int && data.reservedQty >= 0 && data.reservedQty <= 10000
+        && data.securedQty is int && data.securedQty >= 0 && data.securedQty <= 10000
+        && data.status in ['selling', 'baking', 'soldout', 'closed']
+        && data.updatedAt is timestamp
+        && data.lastEventId is string && data.lastEventId.size() <= 80;
+    }
+    function validPublic(data) {
+      return data.keys().hasAll(['name', 'price', 'emoji', 'photo', 'availability', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'price', 'emoji', 'photo', 'availability', 'updatedAt'])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 24
+        && data.price is int && data.price >= 0 && data.price <= 1000000
+        && data.emoji is string && data.emoji.size() <= 8
+        && data.photo is int && data.photo >= 0 && data.photo <= 5
+        && data.availability in ['available', 'soldout', 'check']
+        && data.updatedAt is timestamp;
+    }
+    function validLog(data) {
+      return data.keys().hasAll(['eventId', 'breadId', 'kind', 'amount', 'beforeQty', 'afterQty', 'actorUid', 'at'])
+        && data.keys().hasOnly(['eventId', 'breadId', 'kind', 'amount', 'beforeQty', 'afterQty', 'actorUid', 'at'])
+        && data.eventId is string && data.eventId.size() >= 6 && data.eventId.size() <= 80
+        && data.breadId is string && data.breadId.size() >= 1 && data.breadId.size() <= 80
+        && data.kind in ['produce', 'sale', 'waste', 'confirm']
+        && data.amount is int && data.amount >= 0 && data.amount <= 1000
+        && data.beforeQty is int && data.beforeQty >= 0 && data.beforeQty <= 10000
+        && data.afterQty is int && data.afterQty >= 0 && data.afterQty <= 10000
+        && data.actorUid is string && data.actorUid.size() > 0 && data.actorUid.size() <= 128
+        && data.at is timestamp;
+    }
+    function validAdjustment(data) {
+      return (data.kind == 'produce' && data.amount > 0 && data.afterQty == data.beforeQty + data.amount)
+        || (data.kind in ['sale', 'waste'] && data.amount > 0 && data.afterQty == data.beforeQty - data.amount)
+        || (data.kind == 'confirm' && data.amount == 0 && data.afterQty == data.beforeQty);
+    }
+    function validStatusTransition(before, after, log) {
+      return (log.kind == 'produce' && after.status == 'selling')
+        || (log.kind in ['sale', 'waste']
+          && after.status == (after.qty == 0 ? 'soldout' : before.status))
+        || (log.kind == 'confirm' && after.status == before.status);
+    }
+
+    match /stores/{storeId} {
+      allow get: if resource.data.published == true || member(storeId);
+      allow list: if resource.data.published == true;
+      allow create, update, delete: if false;
+
+      match /members/{uid} {
+        allow get: if signedIn() && request.auth.uid == uid;
+        allow list, create, update, delete: if false;
+      }
+      match /publicBreads/{breadId} {
+        allow read: if published(storeId) || member(storeId);
+        allow create, delete: if false;
+        allow update: if member(storeId)
+          && validPublic(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['availability', 'updatedAt'])
+          && request.resource.data.updatedAt == request.time
+          && getAfter(inventoryPath(storeId, breadId)).data.updatedAt == request.time
+          && request.resource.data.availability == availability(getAfter(inventoryPath(storeId, breadId)).data);
+      }
+      match /inventory/{breadId} {
+        allow read: if member(storeId);
+        allow create, delete: if false;
+        allow update: if member(storeId)
+          && validInventory(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty', 'status', 'updatedAt', 'lastEventId'])
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.lastEventId.size() >= 6
+          && !exists(logPath(storeId, request.resource.data.lastEventId))
+          && getAfter(publicPath(storeId, breadId)).data.updatedAt == request.time
+          && getAfter(publicPath(storeId, breadId)).data.availability == availability(request.resource.data)
+          && getAfter(logPath(storeId, request.resource.data.lastEventId)).data.breadId == breadId
+          && getAfter(logPath(storeId, request.resource.data.lastEventId)).data.actorUid == request.auth.uid
+          && getAfter(logPath(storeId, request.resource.data.lastEventId)).data.beforeQty == resource.data.qty
+          && getAfter(logPath(storeId, request.resource.data.lastEventId)).data.afterQty == request.resource.data.qty
+          && validStatusTransition(resource.data, request.resource.data, getAfter(logPath(storeId, request.resource.data.lastEventId)).data);
+      }
+      match /stockLogs/{eventId} {
+        allow read: if member(storeId);
+        allow create: if member(storeId)
+          && validLog(request.resource.data)
+          && validAdjustment(request.resource.data)
+          && request.resource.data.eventId == eventId
+          && request.resource.data.actorUid == request.auth.uid
+          && request.resource.data.at == request.time
+          && get(inventoryPath(storeId, request.resource.data.breadId)).data.qty == request.resource.data.beforeQty
+          && getAfter(inventoryPath(storeId, request.resource.data.breadId)).data.qty == request.resource.data.afterQty
+          && getAfter(inventoryPath(storeId, request.resource.data.breadId)).data.lastEventId == eventId
+          && getAfter(inventoryPath(storeId, request.resource.data.breadId)).data.updatedAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+  }
+}
