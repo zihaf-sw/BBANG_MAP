@@ -73,7 +73,7 @@ stores/pilot-a1/publicBreads/salt
   updatedAt: Timestamp
 ```
 
-GitHub Pages 빌드는 `dist`를 올리도록 준비했다. 저장소 변수 `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`를 설정해야 참여 매장 기능이 켜진다. 현재 공개 데모는 이 브랜치가 합쳐지기 전까지 유지된다.
+GitHub Pages 빌드는 `dist`를 올리도록 준비했다. Firebase 웹 앱의 공개 구성값은 `.env.production`에 기록했다. 서비스 계정 키는 포함하지 않는다. 현재 공개 데모는 이 브랜치가 합쳐지기 전까지 유지된다.
 
 ## 검증 상태
 
@@ -81,6 +81,6 @@ GitHub Pages 빌드는 `dist`를 올리도록 준비했다. 저장소 변수 `VI
 - T02: 에뮬레이터의 가짜 매장에서 직원이 1개를 판매 차감하자 손님 화면, 새로고침, 새 브라우저 세션에 품절이 표시됨.
 - T07의 A단계 범위: 손님·다른 매장 직원의 내부 재고 접근/수정과 직원 권한 임의 등록이 거부됨.
 - T14의 A단계 범위: 오래된 재고가 `확인 필요`로 표시되고 정확한 내부 수량이 공개되지 않음.
-- `npm run build` 및 Firestore 규칙 테스트 통과.
+- Firebase 프로젝트 `bread-map-5d134`의 웹 앱 구성값으로 `npm run build` 통과. Firestore 규칙 테스트는 에뮬레이터에서 통과.
 
-T03~T06, T08~T13의 예약·문의·음성·발주 항목은 B·C단계에서 구현하고 검증한다. 실제 Firebase 프로젝트 연결, 실기기 두 대 테스트, 운영 매장 데이터 등록과 공개는 아직 진행되지 않았다.
+T03~T06, T08~T13의 예약·문의·음성·발주 항목은 B·C단계에서 구현하고 검증한다. 실제 Firebase의 Authentication·Firestore 활성화, 규칙 배포, 실기기 두 대 테스트, 운영 매장 데이터 등록과 공개는 아직 진행되지 않았다.
