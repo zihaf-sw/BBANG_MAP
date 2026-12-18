@@ -3,6 +3,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { collection, doc, getDoc, onSnapshot, query, runTransaction, serverTimestamp, where } from 'firebase/firestore';
 import { getFirestore } from 'firebase/firestore';
+import { mountAgent } from './agent.js';
 
 const config = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -66,6 +67,7 @@ window.BbangLiveAfterRender = () => {
     document.getElementById('modeButton').href = 'owner.html';
   }
   if (configured && !isOwner) subscribeSelectedPublic(selected?.store.live ? selected.store.id : '');
+  window.BbangAgentAfterRender?.(selected);
 };
 
 function subscribeSelectedPublic(id) {
@@ -162,6 +164,11 @@ if (configured) {
       refreshPublic();
     });
   }
+  const agent = mountAgent({ db, auth, liveOwner, demo, getOwnerState: () => state, adjustStock });
+  window.BbangAgentAfterRender = agent.afterPublicRender;
+  window.BbangAgentOwnerRender = agent.afterOwnerRender;
+  if (liveOwner) agent.afterOwnerRender();
+  else agent.afterPublicRender(demo.currentStore());
 }
 
 function clearOwner() {
@@ -188,7 +195,7 @@ async function openOwnerStore() {
   renderOwner();
 }
 
-async function adjustStock(breadId, kind, amount) {
+async function adjustStock(breadId, kind, amount, options = {}) {
   if (!state.member || !state.user) throw new Error('직원 로그인이 필요해요.');
   if (!['produce', 'sale', 'waste', 'confirm'].includes(kind)) throw new Error('지원하지 않는 동작이에요.');
   const storeId = state.storeId;
@@ -201,6 +208,7 @@ async function adjustStock(breadId, kind, amount) {
     if (existing.exists()) return;
     if (!inventory.exists() || !publicBread.exists()) throw new Error('등록된 빵을 찾지 못했어요.');
     const before = inventory.data().qty;
+    if (options.expectedLastEventId && inventory.data().lastEventId !== options.expectedLastEventId) throw new Error('그사이 재고가 변경됐어요. 현재 수량을 확인해 주세요.');
     if (!Number.isInteger(before) || before < 0) throw new Error('현재 수량을 확인해 주세요.');
     if (kind !== 'produce' && kind !== 'confirm' && before < amount) throw new Error('재고가 부족해요. 판매·폐기 수량을 확인해 주세요.');
     const after = kind === 'produce' ? before + amount : kind === 'confirm' ? before : before - amount;
@@ -209,8 +217,9 @@ async function adjustStock(breadId, kind, amount) {
     const availability = status === 'selling' && after > 0 ? 'available' : status === 'soldout' ? 'soldout' : 'check';
     transaction.update(inventoryRef, { qty: after, status, updatedAt: serverTimestamp(), lastEventId: eventId });
     transaction.update(publicRef, { availability, updatedAt: serverTimestamp() });
-    transaction.set(logRef, { eventId, breadId, kind, amount, beforeQty: before, afterQty: after, actorUid: state.user.uid, at: serverTimestamp() });
+    transaction.set(logRef, { eventId, breadId, kind, amount, beforeQty: before, afterQty: after, actorUid: state.user.uid, at: serverTimestamp(), ...(options.undoOf ? { undoOf: options.undoOf } : {}) });
   });
+  return eventId;
 }
 
 function renderOwner() {
@@ -219,16 +228,19 @@ function renderOwner() {
   const message = state.message ? `<p class="live-message" role="status">${escapeHtml(state.message)}</p>` : '';
   if (!configured) {
     panel.innerHTML = `<div class="panel"><h2>직원 로그인 준비 중</h2><p>Firebase 연결값을 넣으면 참여 매장 로그인과 재고 동기화가 열려요.</p>${message}<a class="secondary" href="owner.html">시연 매장 보기</a></div>`;
+    window.BbangAgentOwnerRender?.();
     return;
   }
   if (!state.member) {
     panel.innerHTML = `<div class="panel live-login"><h2>직원 로그인</h2><p>매장 관리자가 등록한 계정과 매장 ID로 로그인해 주세요. 시연 PIN은 참여 매장에 사용할 수 없어요.</p>${message}<form id="liveLogin"><label>매장 ID<input name="storeId" value="${escapeHtml(state.storeId)}" required autocomplete="off"></label><label>이메일<input name="email" type="email" required autocomplete="email"></label><label>비밀번호<input name="password" type="password" required autocomplete="current-password"></label><button class="primary" type="submit" ${state.busy ? 'disabled' : ''}>${state.busy ? '확인 중…' : '로그인'}</button></form><a class="secondary" href="owner.html">시연 매장 보기</a></div>`;
+    window.BbangAgentOwnerRender?.();
     return;
   }
   const breads = state.inventory.map(item => {
     const at = iso(item.updatedAt);
-    return `<div class="admin-item live-bread" data-live-bread="${escapeHtml(item.id)}"><strong>${escapeHtml(item.name || item.id)} · 현재 ${Number(item.qty)}개</strong><small>예약용 ${Number(item.reservedQty || 0)}개 · 확보 ${Number(item.securedQty || 0)}개 · 마지막 확인 ${at ? new Date(at).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' }) : '전'}</small><div class="live-actions"><input type="number" min="1" max="1000" value="1" aria-label="${escapeHtml(item.name || item.id)} 변경 수량"><button type="button" data-stock-action="produce" data-bread-id="${escapeHtml(item.id)}">생산 추가</button><button type="button" data-stock-action="sale" data-bread-id="${escapeHtml(item.id)}">판매 차감</button><button type="button" data-stock-action="waste" data-bread-id="${escapeHtml(item.id)}">폐기</button><button type="button" data-stock-action="confirm" data-bread-id="${escapeHtml(item.id)}">재고 확인</button></div></div>`;
+    return `<div class="admin-item live-bread" data-live-bread="${escapeHtml(item.id)}"><strong>${escapeHtml(item.name || item.id)} · 매대 ${Number(item.qty)}개</strong><small>마지막 확인 ${at ? new Date(at).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' }) : '전'} · 예약용 수량은 위 ‘픽업 설정’에서 관리</small><div class="live-actions"><input type="number" min="1" max="1000" value="1" aria-label="${escapeHtml(item.name || item.id)} 변경 수량"><button type="button" data-stock-action="produce" data-bread-id="${escapeHtml(item.id)}">생산 추가</button><button type="button" data-stock-action="sale" data-bread-id="${escapeHtml(item.id)}">판매 차감</button><button type="button" data-stock-action="waste" data-bread-id="${escapeHtml(item.id)}">폐기</button><button type="button" data-stock-action="confirm" data-bread-id="${escapeHtml(item.id)}">재고 확인</button></div></div>`;
   }).join('') || '<p>등록된 빵이 없어요. 파일럿 품목을 먼저 등록해 주세요.</p>';
   const logs = state.logs.map(log => `<li>${escapeHtml(log.kind)} · ${escapeHtml(log.breadId)} ${Number(log.amount)}개 · ${escapeHtml(log.actorUid?.slice(0, 8))}</li>`).join('');
   panel.innerHTML = `<div class="panel"><div class="live-owner-head"><div><h2>${escapeHtml(state.store?.name || '내 매장')} · 오늘 빵</h2><p>${state.member.role === 'admin' ? '관리자' : '직원'} 권한 · 재고는 다른 기기에 바로 반영돼요.</p></div><button id="liveLogout" type="button" class="secondary">로그아웃</button></div>${message}<div class="admin-list">${breads}</div><h3>최근 변경</h3><ul>${logs || '<li>아직 변경 기록이 없어요.</li>'}</ul><p class="admin-tip">현장 판매는 POS와 자동 연결되지 않아요. 판매 후 수량을 직접 차감해 주세요.</p></div>`;
+  window.BbangAgentOwnerRender?.();
 }

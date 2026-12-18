@@ -5,8 +5,9 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
+    "test:agent": "node --test tests/agent-domain.test.mjs",
     "preview": "vite preview --host 0.0.0.0",
-    "test:rules": "firebase emulators:exec --project demo-bbang-map --only firestore \"node tests/firestore.rules.test.mjs\""
+    "test:rules": "firebase emulators:exec --project demo-bbang-map --only firestore \"node tests/firestore.rules.test.mjs && node tests/agent.rules.test.mjs\""
   },
   "dependencies": {
     "firebase": "^13.4.0"

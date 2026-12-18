@@ -14,6 +14,10 @@ service cloud.firestore {
       return signedIn() && exists(memberPath(storeId))
         && get(memberPath(storeId)).data.role in ['staff', 'admin'];
     }
+    function admin(storeId) {
+      return signedIn() && exists(memberPath(storeId))
+        && get(memberPath(storeId)).data.role == 'admin';
+    }
     function published(storeId) {
       return exists(/databases/$(database)/documents/stores/$(storeId))
         && get(/databases/$(database)/documents/stores/$(storeId)).data.published == true;
@@ -27,20 +31,33 @@ service cloud.firestore {
     function logPath(storeId, eventId) {
       return /databases/$(database)/documents/stores/$(storeId)/stockLogs/$(eventId);
     }
+    function reservationPath(storeId, reservationId) {
+      return /databases/$(database)/documents/stores/$(storeId)/reservations/$(reservationId);
+    }
+    function dayPath(storeId, dayId) {
+      return /databases/$(database)/documents/stores/$(storeId)/reservationDays/$(dayId);
+    }
+    function slotPath(storeId, slotId) {
+      return /databases/$(database)/documents/stores/$(storeId)/reservationSlots/$(slotId);
+    }
+    function poolPath(storeId, breadId) {
+      return /databases/$(database)/documents/stores/$(storeId)/reservationPools/$(breadId);
+    }
     function availability(inventory) {
       return inventory.status == 'selling' && inventory.qty > 0 ? 'available'
         : inventory.status == 'soldout' || inventory.qty == 0 ? 'soldout' : 'check';
     }
     function validInventory(data) {
       return data.keys().hasAll(['name', 'qty', 'reservedQty', 'securedQty', 'status', 'updatedAt', 'lastEventId'])
-        && data.keys().hasOnly(['name', 'qty', 'reservedQty', 'securedQty', 'status', 'updatedAt', 'lastEventId'])
+        && data.keys().hasOnly(['name', 'qty', 'reservedQty', 'securedQty', 'status', 'updatedAt', 'lastEventId', 'aliases'])
         && data.name is string && data.name.size() > 0 && data.name.size() <= 24
         && data.qty is int && data.qty >= 0 && data.qty <= 10000
         && data.reservedQty is int && data.reservedQty >= 0 && data.reservedQty <= 10000
         && data.securedQty is int && data.securedQty >= 0 && data.securedQty <= 10000
         && data.status in ['selling', 'baking', 'soldout', 'closed']
         && data.updatedAt is timestamp
-        && data.lastEventId is string && data.lastEventId.size() <= 80;
+        && data.lastEventId is string && data.lastEventId.size() <= 80
+        && (!data.keys().hasAny(['aliases']) || (data.aliases is list && data.aliases.size() <= 5));
     }
     function validPublic(data) {
       return data.keys().hasAll(['name', 'price', 'emoji', 'photo', 'availability', 'updatedAt'])
@@ -54,7 +71,7 @@ service cloud.firestore {
     }
     function validLog(data) {
       return data.keys().hasAll(['eventId', 'breadId', 'kind', 'amount', 'beforeQty', 'afterQty', 'actorUid', 'at'])
-        && data.keys().hasOnly(['eventId', 'breadId', 'kind', 'amount', 'beforeQty', 'afterQty', 'actorUid', 'at'])
+        && data.keys().hasOnly(['eventId', 'breadId', 'kind', 'amount', 'beforeQty', 'afterQty', 'actorUid', 'at', 'undoOf'])
         && data.eventId is string && data.eventId.size() >= 6 && data.eventId.size() <= 80
         && data.breadId is string && data.breadId.size() >= 1 && data.breadId.size() <= 80
         && data.kind in ['produce', 'sale', 'waste', 'confirm']
@@ -62,7 +79,8 @@ service cloud.firestore {
         && data.beforeQty is int && data.beforeQty >= 0 && data.beforeQty <= 10000
         && data.afterQty is int && data.afterQty >= 0 && data.afterQty <= 10000
         && data.actorUid is string && data.actorUid.size() > 0 && data.actorUid.size() <= 128
-        && data.at is timestamp;
+        && data.at is timestamp
+        && (!data.keys().hasAny(['undoOf']) || (data.undoOf is string && data.undoOf.size() >= 6 && data.undoOf.size() <= 80));
     }
     function validAdjustment(data) {
       return (data.kind == 'produce' && data.amount > 0 && data.afterQty == data.beforeQty + data.amount)
@@ -74,6 +92,108 @@ service cloud.firestore {
         || (log.kind in ['sale', 'waste']
           && after.status == (after.qty == 0 ? 'soldout' : before.status))
         || (log.kind == 'confirm' && after.status == before.status);
+    }
+    function validDay(data) {
+      return data.keys().hasAll(['enabled', 'breadId', 'maxRequests', 'maxPerRequest', 'requestCount', 'lastReservationId', 'updatedAt'])
+        && data.keys().hasOnly(['enabled', 'breadId', 'maxRequests', 'maxPerRequest', 'requestCount', 'lastReservationId', 'updatedAt'])
+        && data.enabled is bool && data.breadId is string && data.breadId.size() >= 1 && data.breadId.size() <= 80
+        && data.maxRequests is int && data.maxRequests >= 1 && data.maxRequests <= 30
+        && data.maxPerRequest is int && data.maxPerRequest >= 1 && data.maxPerRequest <= 20
+        && data.requestCount is int && data.requestCount >= 0 && data.requestCount <= data.maxRequests
+        && data.lastReservationId is string && data.lastReservationId.size() <= 80 && data.updatedAt is timestamp;
+    }
+    function validSlot(data) {
+      return data.keys().hasAll(['dayId', 'breadId', 'pickupAt', 'cutoffAt', 'enabled', 'label', 'updatedAt'])
+        && data.keys().hasOnly(['dayId', 'breadId', 'pickupAt', 'cutoffAt', 'enabled', 'label', 'updatedAt'])
+        && data.dayId is string && data.dayId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.breadId is string && data.breadId.size() >= 1 && data.breadId.size() <= 80
+        && data.pickupAt is timestamp && data.cutoffAt is timestamp && data.cutoffAt < data.pickupAt
+        && data.label is string && data.label.size() <= 40 && data.enabled is bool && data.updatedAt is timestamp;
+    }
+    function validPool(data) {
+      return data.keys().hasAll(['availableQty', 'securedQty', 'lastReservationId', 'updatedAt'])
+        && data.keys().hasOnly(['availableQty', 'securedQty', 'lastReservationId', 'updatedAt'])
+        && data.availableQty is int && data.availableQty >= 0 && data.availableQty <= 10000
+        && data.securedQty is int && data.securedQty >= 0 && data.securedQty <= 10000
+        && data.lastReservationId is string && data.lastReservationId.size() <= 80 && data.updatedAt is timestamp;
+    }
+    function autoText(status) {
+      return status == 'pending' ? '픽업 요청을 받았어요. 아직 매장 확정 전이에요.'
+        : status == 'confirmed' ? '매장에서 픽업을 확정했어요. 예약 내역의 시간과 수량을 확인해 주세요.'
+        : status == 'rejected' ? '매장에서 픽업 요청을 거절했어요. 사유는 예약 상태에서 확인해 주세요.'
+        : status == 'cancelled' ? '픽업 예약이 취소됐어요. 사유는 예약 상태에서 확인해 주세요.'
+        : status == 'expired' ? '픽업 요청 시간이 지나 예약이 만료됐어요.'
+        : status == 'picked_up' ? '픽업 수령이 완료됐어요.'
+        : '픽업 시간에 방문하지 않은 것으로 기록됐어요.';
+    }
+    function validMessage(message, sender, key) {
+      return message is map && message.keys().hasAll(['sender', 'text', 'at', 'eventKey', 'category'])
+        && message.keys().hasOnly(['sender', 'text', 'at', 'eventKey', 'category'])
+        && message.sender == sender && message.text is string && message.text.size() >= 1 && message.text.size() <= 500
+        && message.at == request.time && message.eventKey == key
+        && message.category is string && message.category.size() <= 50;
+    }
+    function validReservation(data) {
+      return data.keys().hasAll(['breadId', 'breadName', 'unitPrice', 'quantity', 'pickupAt', 'slotId', 'dayId', 'nickname', 'status', 'reason', 'createdAt', 'updatedAt', 'accessActive', 'needsReply', 'restoreOnClose', 'messages', 'lastMessageId'])
+        && data.keys().hasOnly(['breadId', 'breadName', 'unitPrice', 'quantity', 'pickupAt', 'slotId', 'dayId', 'nickname', 'status', 'reason', 'createdAt', 'updatedAt', 'accessActive', 'needsReply', 'restoreOnClose', 'messages', 'lastMessageId'])
+        && data.breadId is string && data.breadId.size() >= 1 && data.breadId.size() <= 80
+        && data.breadName is string && data.breadName.size() >= 1 && data.breadName.size() <= 24
+        && data.unitPrice is int && data.unitPrice >= 0 && data.unitPrice <= 1000000
+        && data.quantity is int && data.quantity >= 1 && data.quantity <= 20
+        && data.pickupAt is timestamp && data.slotId is string && data.slotId.size() >= 6 && data.slotId.size() <= 80
+        && data.dayId is string && data.dayId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 20
+        && data.status in ['pending', 'confirmed', 'rejected', 'cancelled', 'expired', 'picked_up', 'no_show']
+        && data.reason is string && data.reason.size() <= 200
+        && data.createdAt is timestamp && data.updatedAt is timestamp
+        && data.accessActive is bool && data.needsReply is bool && data.restoreOnClose is bool
+        && data.messages is map && data.messages.keys().size() <= 100 && data.lastMessageId is string && data.lastMessageId.size() <= 80;
+    }
+    function addedMessage(before, after, key, sender) {
+      return after.lastMessageId == key && !before.messages.keys().hasAny([key])
+        && after.messages.keys().size() <= 100
+        && after.messages.diff(before.messages).affectedKeys().hasOnly([key])
+        && after.messages.diff(before.messages).addedKeys().size() == 1
+        && validMessage(after.messages[key], sender, key);
+    }
+    function poolDelta(storeId, reservationId, before, after) {
+      let oldPool = get(poolPath(storeId, before.breadId)).data;
+      let nextPool = getAfter(poolPath(storeId, before.breadId)).data;
+      return nextPool.updatedAt == request.time && nextPool.lastReservationId == reservationId
+        && ((before.status == 'pending' && after.status == 'confirmed'
+          && oldPool.availableQty >= before.quantity
+          && nextPool.availableQty == oldPool.availableQty - before.quantity
+          && nextPool.securedQty == oldPool.securedQty + before.quantity)
+        || (before.status == 'confirmed' && after.status in ['picked_up', 'cancelled', 'no_show']
+          && oldPool.securedQty >= before.quantity
+          && nextPool.securedQty == oldPool.securedQty - before.quantity
+          && nextPool.availableQty == oldPool.availableQty + (after.restoreOnClose ? before.quantity : 0)));
+    }
+    function staffStatusChange(storeId, reservationId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return member(storeId)
+        && after.diff(before).affectedKeys().hasOnly(['status', 'reason', 'restoreOnClose', 'updatedAt', 'messages', 'lastMessageId'])
+        && after.updatedAt == request.time
+        && ((before.status == 'pending' && after.status in ['confirmed', 'rejected', 'cancelled', 'expired'])
+          || (before.status == 'confirmed' && after.status in ['picked_up', 'cancelled', 'no_show']))
+        && (after.status != 'confirmed' || before.pickupAt > request.time)
+        && ((after.status in ['rejected', 'cancelled', 'no_show'] && after.reason.size() > 0)
+          || (after.status in ['confirmed', 'picked_up', 'expired'] && after.reason == ''))
+        && (after.restoreOnClose == true ? (before.status == 'confirmed' && after.status in ['cancelled', 'no_show']) : true)
+        && addedMessage(before, after, 'status_' + after.status, 'auto')
+        && after.messages[after.lastMessageId].category == ''
+        && after.messages[after.lastMessageId].text == autoText(after.status)
+        && ((before.status == 'pending' && after.status != 'confirmed') || poolDelta(storeId, reservationId, before, after));
+    }
+    function appendedText(sender) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return after.updatedAt == request.time
+        && after.diff(before).affectedKeys().hasOnly(['messages', 'lastMessageId', 'needsReply', 'updatedAt'])
+        && after.needsReply == (sender == 'customer')
+        && after.lastMessageId.matches('^[A-Za-z0-9_-]{8,80}$')
+        && addedMessage(before, after, after.lastMessageId, sender);
     }
 
     match /stores/{storeId} {
@@ -98,7 +218,9 @@ service cloud.firestore {
       match /inventory/{breadId} {
         allow read: if member(storeId);
         allow create, delete: if false;
-        allow update: if member(storeId)
+        allow update: if (admin(storeId) && validInventory(request.resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['aliases']))
+          || (member(storeId)
           && validInventory(request.resource.data)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty', 'status', 'updatedAt', 'lastEventId'])
           && request.resource.data.updatedAt == request.time
@@ -110,7 +232,7 @@ service cloud.firestore {
           && getAfter(logPath(storeId, request.resource.data.lastEventId)).data.actorUid == request.auth.uid
           && getAfter(logPath(storeId, request.resource.data.lastEventId)).data.beforeQty == resource.data.qty
           && getAfter(logPath(storeId, request.resource.data.lastEventId)).data.afterQty == request.resource.data.qty
-          && validStatusTransition(resource.data, request.resource.data, getAfter(logPath(storeId, request.resource.data.lastEventId)).data);
+          && validStatusTransition(resource.data, request.resource.data, getAfter(logPath(storeId, request.resource.data.lastEventId)).data));
       }
       match /stockLogs/{eventId} {
         allow read: if member(storeId);
@@ -125,6 +247,121 @@ service cloud.firestore {
           && getAfter(inventoryPath(storeId, request.resource.data.breadId)).data.lastEventId == eventId
           && getAfter(inventoryPath(storeId, request.resource.data.breadId)).data.updatedAt == request.time;
         allow update, delete: if false;
+      }
+      match /reservationDays/{dayId} {
+        allow read: if published(storeId) || member(storeId);
+        allow create: if admin(storeId) && validDay(request.resource.data)
+          && request.resource.data.requestCount == 0 && request.resource.data.lastReservationId == ''
+          && request.resource.data.updatedAt == request.time;
+        allow update: if (admin(storeId) && validDay(request.resource.data)
+            && request.resource.data.requestCount == resource.data.requestCount
+            && request.resource.data.lastReservationId == resource.data.lastReservationId
+            && request.resource.data.updatedAt == request.time)
+          || (published(storeId) && validDay(request.resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['requestCount', 'lastReservationId', 'updatedAt'])
+            && request.resource.data.requestCount == resource.data.requestCount + 1
+            && request.resource.data.requestCount <= resource.data.maxRequests
+            && request.resource.data.updatedAt == request.time
+            && getAfter(reservationPath(storeId, request.resource.data.lastReservationId)).data.dayId == dayId
+            && getAfter(reservationPath(storeId, request.resource.data.lastReservationId)).data.createdAt == request.time
+            && getAfter(reservationPath(storeId, request.resource.data.lastReservationId)).data.status == 'pending');
+        allow delete: if false;
+      }
+      match /reservationSlots/{slotId} {
+        allow read: if published(storeId) || member(storeId);
+        allow create, update: if admin(storeId) && validSlot(request.resource.data)
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.pickupAt > request.time
+          && request.resource.data.pickupAt <= request.time + duration.value(48, 'h')
+          && request.resource.data.cutoffAt > request.time
+          && getAfter(dayPath(storeId, request.resource.data.dayId)).data.breadId == request.resource.data.breadId;
+        allow delete: if admin(storeId);
+      }
+      match /reservationPools/{breadId} {
+        allow read: if member(storeId);
+        allow create: if admin(storeId) && validPool(request.resource.data)
+          && request.resource.data.lastReservationId == '' && request.resource.data.securedQty == 0
+          && request.resource.data.updatedAt == request.time;
+        allow update: if (admin(storeId) && validPool(request.resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['availableQty', 'updatedAt'])
+            && request.resource.data.updatedAt == request.time)
+          || (member(storeId) && validPool(request.resource.data)
+            && request.resource.data.updatedAt == request.time
+            && request.resource.data.lastReservationId.size() >= 32
+            && get(reservationPath(storeId, request.resource.data.lastReservationId)).data.status
+              != getAfter(reservationPath(storeId, request.resource.data.lastReservationId)).data.status
+            && getAfter(reservationPath(storeId, request.resource.data.lastReservationId)).data.updatedAt == request.time);
+        allow delete: if false;
+      }
+      match /reservations/{reservationId} {
+        allow get: if member(storeId) || (resource.data.accessActive == true
+          && reservationId.matches('^[A-Za-z0-9_-]{32,80}$'));
+        allow list: if member(storeId);
+        allow create: if published(storeId) && reservationId.matches('^[A-Za-z0-9_-]{32,80}$')
+          && validReservation(request.resource.data)
+          && request.resource.data.status == 'pending' && request.resource.data.reason == ''
+          && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time
+          && request.resource.data.accessActive == true && request.resource.data.needsReply == false
+          && request.resource.data.restoreOnClose == false
+          && request.resource.data.messages.keys().hasOnly(['received'])
+          && request.resource.data.messages.keys().size() == 1
+          && request.resource.data.lastMessageId == 'received'
+          && validMessage(request.resource.data.messages.received, 'auto', 'received')
+          && request.resource.data.messages.received.category == ''
+          && request.resource.data.messages.received.text == autoText('pending')
+          && get(dayPath(storeId, request.resource.data.dayId)).data.enabled == true
+          && get(dayPath(storeId, request.resource.data.dayId)).data.breadId == request.resource.data.breadId
+          && request.resource.data.quantity <= get(dayPath(storeId, request.resource.data.dayId)).data.maxPerRequest
+          && getAfter(dayPath(storeId, request.resource.data.dayId)).data.requestCount
+            == get(dayPath(storeId, request.resource.data.dayId)).data.requestCount + 1
+          && getAfter(dayPath(storeId, request.resource.data.dayId)).data.lastReservationId == reservationId
+          && get(slotPath(storeId, request.resource.data.slotId)).data.enabled == true
+          && get(slotPath(storeId, request.resource.data.slotId)).data.dayId == request.resource.data.dayId
+          && get(slotPath(storeId, request.resource.data.slotId)).data.breadId == request.resource.data.breadId
+          && get(slotPath(storeId, request.resource.data.slotId)).data.pickupAt == request.resource.data.pickupAt
+          && get(slotPath(storeId, request.resource.data.slotId)).data.cutoffAt > request.time
+          && request.resource.data.pickupAt > request.time
+          && request.resource.data.pickupAt <= request.time + duration.value(24, 'h')
+          && get(publicPath(storeId, request.resource.data.breadId)).data.name == request.resource.data.breadName
+          && get(publicPath(storeId, request.resource.data.breadId)).data.price == request.resource.data.unitPrice;
+        allow update: if staffStatusChange(storeId, reservationId)
+          || (member(storeId) && appendedText('staff'))
+          || (resource.data.accessActive == true && appendedText('customer'))
+          || (admin(storeId) && validReservation(request.resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['accessActive', 'updatedAt'])
+            && request.resource.data.accessActive == false && request.resource.data.updatedAt == request.time);
+        allow delete: if false;
+      }
+      match /materials/{materialId} {
+        allow read: if admin(storeId);
+        allow create, update: if admin(storeId)
+          && request.resource.data.keys().hasAll(['name', 'unit', 'vendors', 'active', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['name', 'unit', 'vendors', 'active', 'updatedAt'])
+          && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 40
+          && request.resource.data.unit in ['kg', 'g', '개', 'L', '박스']
+          && request.resource.data.vendors is string && request.resource.data.vendors.size() >= 1 && request.resource.data.vendors.size() <= 120
+          && request.resource.data.active is bool && request.resource.data.updatedAt == request.time;
+        allow delete: if false;
+      }
+      match /orderDrafts/{draftId} {
+        allow read: if admin(storeId);
+        allow create: if admin(storeId)
+          && request.resource.data.keys().hasAll(['materialId', 'materialName', 'unit', 'quantity', 'vendor', 'desiredDate', 'note', 'status', 'createdBy', 'createdAt', 'sentRecordedAt'])
+          && request.resource.data.keys().hasOnly(['materialId', 'materialName', 'unit', 'quantity', 'vendor', 'desiredDate', 'note', 'status', 'createdBy', 'createdAt', 'sentRecordedAt'])
+          && request.resource.data.materialId is string && request.resource.data.materialId.size() >= 1
+          && request.resource.data.materialName == get(/databases/$(database)/documents/stores/$(storeId)/materials/$(request.resource.data.materialId)).data.name
+          && request.resource.data.unit == get(/databases/$(database)/documents/stores/$(storeId)/materials/$(request.resource.data.materialId)).data.unit
+          && request.resource.data.vendor is string && request.resource.data.vendor.size() >= 1 && request.resource.data.vendor.size() <= 80
+          && request.resource.data.quantity is number && request.resource.data.quantity > 0 && request.resource.data.quantity <= 10000
+          && request.resource.data.desiredDate is string && request.resource.data.desiredDate.size() <= 20
+          && request.resource.data.note is string && request.resource.data.note.size() <= 300
+          && request.resource.data.status == 'draft' && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time && request.resource.data.sentRecordedAt == null;
+        allow update: if admin(storeId)
+          && resource.data.status == 'draft' && request.resource.data.status == 'sent_recorded'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'sentRecordedAt'])
+          && request.resource.data.sentRecordedAt == request.time;
+        allow delete: if false;
       }
     }
   }
