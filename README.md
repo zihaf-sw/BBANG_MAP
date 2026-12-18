@@ -1,6 +1,8 @@
 # 빵지도 MVP 초안
 
-매장 에이전트 A단계(직원 로그인·매장 분리·공유 재고)의 구현과 테스트 방법은 [STAGE_A.md](STAGE_A.md)를 보세요. 기존 PIN과 브라우저 저장은 아래 샘플 3곳의 시연에만 사용합니다.
+참여 매장용 공유 재고·픽업 예약·문의함·음성 도우미의 구현과 테스트 방법은 [AGENT_PILOT.md](AGENT_PILOT.md)를 보세요. 기존 PIN과 브라우저 저장은 아래 샘플 3곳의 시연에만 사용합니다. Firebase에 연결한 참여 매장 기능은 실제 프로젝트에 인증과 Firestore 규칙을 배포한 뒤 사용할 수 있습니다.
+
+첫 가짜 매장을 Firebase 콘솔에서 연결할 때는 [FIREBASE_CONSOLE_SETUP.md](FIREBASE_CONSOLE_SETUP.md)를 사용합니다.
 
 한 가게의 빵과 재고를 먼저 보여주는 시연용 프로토타입입니다. 손님은 `index.html`에서 빵·가격·재고·주소를 확인하고, 점주는 별도 `owner.html`에서 매장별 PIN으로 로그인해 빵 정보를 관리합니다. 지도 API는 연결하지 않았습니다. 연남·망원·홍대 샘플 데이터는 매장별 URL과 PIN 시연용으로 남겨 두었습니다. `assets/brand-pin.png`는 상단 로고와 브라우저 아이콘이며, `assets/hero-basket.webp`는 상단 빵바구니 사진이고, `assets/bread-photo-sheet.webp`는 소금빵·크루아상·크림빵·단팥빵·스콘·바게트 6종 상품 사진 스프라이트입니다.
 

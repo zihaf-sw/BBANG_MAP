@@ -61,13 +61,16 @@ service cloud.firestore {
     }
     function validPublic(data) {
       return data.keys().hasAll(['name', 'price', 'emoji', 'photo', 'availability', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'price', 'emoji', 'photo', 'availability', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'price', 'emoji', 'photo', 'availability', 'updatedAt', 'photoData'])
         && data.name is string && data.name.size() > 0 && data.name.size() <= 24
         && data.price is int && data.price >= 0 && data.price <= 1000000
         && data.emoji is string && data.emoji.size() <= 8
         && data.photo is int && data.photo >= 0 && data.photo <= 5
         && data.availability in ['available', 'soldout', 'check']
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && (!data.keys().hasAny(['photoData']) || (data.photoData is string
+          && data.photoData.size() <= 160000
+          && data.photoData.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')));
     }
     function validLog(data) {
       return data.keys().hasAll(['eventId', 'breadId', 'kind', 'amount', 'beforeQty', 'afterQty', 'actorUid', 'at'])
@@ -134,8 +137,8 @@ service cloud.firestore {
         && message.category is string && message.category.size() <= 50;
     }
     function validReservation(data) {
-      return data.keys().hasAll(['breadId', 'breadName', 'unitPrice', 'quantity', 'pickupAt', 'slotId', 'dayId', 'nickname', 'status', 'reason', 'createdAt', 'updatedAt', 'accessActive', 'needsReply', 'restoreOnClose', 'messages', 'lastMessageId'])
-        && data.keys().hasOnly(['breadId', 'breadName', 'unitPrice', 'quantity', 'pickupAt', 'slotId', 'dayId', 'nickname', 'status', 'reason', 'createdAt', 'updatedAt', 'accessActive', 'needsReply', 'restoreOnClose', 'messages', 'lastMessageId'])
+      return data.keys().hasAll(['breadId', 'breadName', 'unitPrice', 'quantity', 'pickupAt', 'slotId', 'dayId', 'nickname', 'status', 'reason', 'createdAt', 'updatedAt', 'accessActive', 'needsReply', 'restoreOnClose', 'messages', 'lastMessageId', 'events'])
+        && data.keys().hasOnly(['breadId', 'breadName', 'unitPrice', 'quantity', 'pickupAt', 'slotId', 'dayId', 'nickname', 'status', 'reason', 'createdAt', 'updatedAt', 'accessActive', 'needsReply', 'restoreOnClose', 'messages', 'lastMessageId', 'events'])
         && data.breadId is string && data.breadId.size() >= 1 && data.breadId.size() <= 80
         && data.breadName is string && data.breadName.size() >= 1 && data.breadName.size() <= 24
         && data.unitPrice is int && data.unitPrice >= 0 && data.unitPrice <= 1000000
@@ -147,7 +150,19 @@ service cloud.firestore {
         && data.reason is string && data.reason.size() <= 200
         && data.createdAt is timestamp && data.updatedAt is timestamp
         && data.accessActive is bool && data.needsReply is bool && data.restoreOnClose is bool
-        && data.messages is map && data.messages.keys().size() <= 100 && data.lastMessageId is string && data.lastMessageId.size() <= 80;
+        && data.messages is map && data.messages.keys().size() <= 100 && data.lastMessageId is string && data.lastMessageId.size() <= 80
+        && data.events is map && data.events.keys().size() <= 20;
+    }
+    function addedStatusEvent(before, after, key) {
+      return !before.events.keys().hasAny([key])
+        && after.events.diff(before.events).affectedKeys().hasOnly([key])
+        && after.events.diff(before.events).addedKeys().size() == 1
+        && after.events[key].keys().hasAll(['actorUid', 'from', 'to', 'at'])
+        && after.events[key].keys().hasOnly(['actorUid', 'from', 'to', 'at'])
+        && after.events[key].actorUid == request.auth.uid
+        && after.events[key].from == before.status
+        && after.events[key].to == after.status
+        && after.events[key].at == request.time;
     }
     function addedMessage(before, after, key, sender) {
       return after.lastMessageId == key && !before.messages.keys().hasAny([key])
@@ -173,15 +188,17 @@ service cloud.firestore {
       let before = resource.data;
       let after = request.resource.data;
       return member(storeId)
-        && after.diff(before).affectedKeys().hasOnly(['status', 'reason', 'restoreOnClose', 'updatedAt', 'messages', 'lastMessageId'])
+        && after.diff(before).affectedKeys().hasOnly(['status', 'reason', 'restoreOnClose', 'updatedAt', 'messages', 'lastMessageId', 'events'])
         && after.updatedAt == request.time
         && ((before.status == 'pending' && after.status in ['confirmed', 'rejected', 'cancelled', 'expired'])
           || (before.status == 'confirmed' && after.status in ['picked_up', 'cancelled', 'no_show']))
         && (after.status != 'confirmed' || before.pickupAt > request.time)
+        && (after.status != 'expired' || before.pickupAt <= request.time)
         && ((after.status in ['rejected', 'cancelled', 'no_show'] && after.reason.size() > 0)
           || (after.status in ['confirmed', 'picked_up', 'expired'] && after.reason == ''))
         && (after.restoreOnClose == true ? (before.status == 'confirmed' && after.status in ['cancelled', 'no_show']) : true)
         && addedMessage(before, after, 'status_' + after.status, 'auto')
+        && addedStatusEvent(before, after, 'status_' + after.status)
         && after.messages[after.lastMessageId].category == ''
         && after.messages[after.lastMessageId].text == autoText(after.status)
         && ((before.status == 'pending' && after.status != 'confirmed') || poolDelta(storeId, reservationId, before, after));
@@ -207,7 +224,13 @@ service cloud.firestore {
       }
       match /publicBreads/{breadId} {
         allow read: if published(storeId) || member(storeId);
-        allow create, delete: if false;
+        allow create: if admin(storeId) && validPublic(request.resource.data)
+          && request.resource.data.availability == 'soldout'
+          && request.resource.data.updatedAt == request.time
+          && getAfter(inventoryPath(storeId, breadId)).data.name == request.resource.data.name
+          && getAfter(inventoryPath(storeId, breadId)).data.qty == 0
+          && getAfter(inventoryPath(storeId, breadId)).data.updatedAt == request.time;
+        allow delete: if false;
         allow update: if member(storeId)
           && validPublic(request.resource.data)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['availability', 'updatedAt'])
@@ -217,7 +240,15 @@ service cloud.firestore {
       }
       match /inventory/{breadId} {
         allow read: if member(storeId);
-        allow create, delete: if false;
+        allow create: if admin(storeId) && validInventory(request.resource.data)
+          && request.resource.data.qty == 0 && request.resource.data.reservedQty == 0
+          && request.resource.data.securedQty == 0 && request.resource.data.status == 'soldout'
+          && request.resource.data.lastEventId == 'seed'
+          && request.resource.data.updatedAt == request.time
+          && getAfter(publicPath(storeId, breadId)).data.name == request.resource.data.name
+          && getAfter(publicPath(storeId, breadId)).data.availability == 'soldout'
+          && getAfter(publicPath(storeId, breadId)).data.updatedAt == request.time;
+        allow delete: if false;
         allow update: if (admin(storeId) && validInventory(request.resource.data)
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['aliases']))
           || (member(storeId)
@@ -242,6 +273,12 @@ service cloud.firestore {
           && request.resource.data.eventId == eventId
           && request.resource.data.actorUid == request.auth.uid
           && request.resource.data.at == request.time
+          && (!request.resource.data.keys().hasAny(['undoOf'])
+            || (request.resource.data.kind == 'waste'
+              && request.resource.data.undoOf == get(inventoryPath(storeId, request.resource.data.breadId)).data.lastEventId
+              && get(logPath(storeId, request.resource.data.undoOf)).data.kind == 'produce'
+              && get(logPath(storeId, request.resource.data.undoOf)).data.breadId == request.resource.data.breadId
+              && get(logPath(storeId, request.resource.data.undoOf)).data.amount == request.resource.data.amount))
           && get(inventoryPath(storeId, request.resource.data.breadId)).data.qty == request.resource.data.beforeQty
           && getAfter(inventoryPath(storeId, request.resource.data.breadId)).data.qty == request.resource.data.afterQty
           && getAfter(inventoryPath(storeId, request.resource.data.breadId)).data.lastEventId == eventId
@@ -305,6 +342,7 @@ service cloud.firestore {
           && request.resource.data.restoreOnClose == false
           && request.resource.data.messages.keys().hasOnly(['received'])
           && request.resource.data.messages.keys().size() == 1
+          && request.resource.data.events.keys().size() == 0
           && request.resource.data.lastMessageId == 'received'
           && validMessage(request.resource.data.messages.received, 'auto', 'received')
           && request.resource.data.messages.received.category == ''

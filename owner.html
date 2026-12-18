@@ -2,6 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f6f3ed">
   <meta name="description" content="오늘 동네 빵집에 남아 있는 빵을 확인해 보세요.">
@@ -115,7 +116,7 @@
     <section class="join-inquiry" aria-labelledby="inquiryTitle"><div><h2 id="inquiryTitle">입점 문의</h2><p>빵집을 운영하시나요? 빵지도 카카오 채널을 방문해 주세요. 1:1 채팅은 준비 중이에요.</p></div><a class="inquiry-link" href="https://pf.kakao.com/_xhxihxmX" target="_blank" rel="noopener noreferrer">카카오 채널 방문하기 ↗</a></section>
   </main>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <dialog id="loginDialog"><form id="loginForm"><h2 class="login-title">점주 로그인</h2><p class="login-copy">매장 PIN을 입력하면 해당 매장만 관리할 수 있어요.</p><div class="field"><label for="loginPin">매장 PIN</label><input id="loginPin" type="password" inputmode="numeric" autocomplete="current-password" aria-describedby="demoPins" required></div><div class="login-demo" id="demoPins"><strong>초기 PIN번호: <small style="font-size:11px;font-weight:600">(시연용)</small></strong><div class="login-pin-list"><span>연남점<b>1234</b></span><span>망원점<b>2468</b></span><span>홍대점<b>3579</b></span></div></div><div class="login-actions"><button class="secondary" type="button" id="cancelLogin">취소</button><button class="primary" type="submit">로그인</button></div></form></dialog>
+  <dialog id="loginDialog"><form id="loginForm"><h2 class="login-title">점주 로그인</h2><p class="login-copy">매장 PIN을 입력하면 해당 매장만 관리할 수 있어요.</p><div class="field"><label for="loginPin">매장 PIN</label><input id="loginPin" type="password" inputmode="numeric" autocomplete="current-password" aria-describedby="demoPins" required></div><div class="login-demo" id="demoPins"><strong>초기 PIN번호: <small style="font-size:11px;font-weight:600">(시연용)</small></strong><div class="login-pin-list"><span>연남점<b>1234</b></span><span>망원점<b>2468</b></span><span>홍대점<b>3579</b></span></div></div><div class="login-actions"><button class="secondary" type="button" id="cancelLogin">취소</button><button class="primary" type="submit">로그인</button></div><p style="margin:15px 0 0;text-align:center"><a href="owner.html?live=1" style="color:#a44d28;font-weight:800">실제 참여 매장 직원 로그인 →</a></p></form></dialog>
   <script>
     const STORAGE_KEY='bbangjido-demo-stores-v2';
     const initialData={store:{name:'동네빵집 · 연남점',address:'서울 마포구 연남동 · 매일 08:00–19:00',nextBake:'오후 3:30'},updatedAt:new Date().toISOString(),breads:[{id:'salt',name:'소금빵',price:2800,qty:7,emoji:'🥐',photo:1,status:'selling',nextBake:'15:30',plannedQty:12,showExact:true},{id:'cream',name:'우유크림빵',price:3500,qty:3,emoji:'🍞',photo:2,status:'selling',nextBake:'',plannedQty:0,showExact:true},{id:'croissant',name:'버터 크루아상',price:3800,qty:0,emoji:'🥐',photo:0,status:'baking',nextBake:'14:00',plannedQty:20,showExact:true},{id:'redbean',name:'단팥빵',price:2500,qty:5,emoji:'🫘',photo:3,status:'selling',nextBake:'16:00',plannedQty:10,showExact:false},{id:'scone',name:'플레인 스콘',price:3200,qty:2,emoji:'🧁',photo:4,status:'selling',nextBake:'',plannedQty:0,showExact:true},{id:'baguette',name:'바게트',price:3000,qty:0,emoji:'🥖',photo:5,status:'soldout',nextBake:'',plannedQty:0,showExact:true}]};

@@ -43,6 +43,7 @@ async function reserve(id, quantity = 1) {
       breadId: 'salt', breadName: '소금빵', unitPrice: 2800, quantity, pickupAt, slotId: 'slot-a1', dayId,
       nickname: '시연 손님', status: 'pending', reason: '', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       accessActive: true, needsReply: false, restoreOnClose: false, lastMessageId: 'received',
+      events: {},
       messages: { received: { sender: 'auto', text: AUTO_MESSAGE.received, at: serverTimestamp(), eventKey: 'received', category: '' } },
     });
   });
@@ -65,6 +66,7 @@ async function changeStatus(id, status, reason = '', restoreOnClose = false) {
     const key = `status_${status}`;
     tx.update(reservationRef, {
       status, reason, restoreOnClose, updatedAt: serverTimestamp(), lastMessageId: key,
+      events: { ...current.events, [key]: { actorUid: 'staff-a', from: current.status, to: status, at: serverTimestamp() } },
       messages: { ...current.messages, [key]: { sender: 'auto', text: AUTO_MESSAGE[status], at: serverTimestamp(), eventKey: key, category: '' } },
     });
   });
@@ -72,21 +74,39 @@ async function changeStatus(id, status, reason = '', restoreOnClose = false) {
 
 try {
   await seed();
+  const newBreadId = 'baguette';
+  const initialBread = { name: '바게트', qty: 0, reservedQty: 0, securedQty: 0, status: 'soldout', lastEventId: 'seed', updatedAt: serverTimestamp() };
+  const publicNewBread = { name: '바게트', price: 3800, emoji: '🥖', photo: 2, availability: 'soldout', updatedAt: serverTimestamp(), photoData: 'data:image/jpeg;base64,AAAA' };
+  await assertFails(setDoc(path(guest, 'inventory', newBreadId), initialBread));
+  await assertSucceeds(runTransaction(admin, async tx => {
+    tx.set(path(admin, 'inventory', newBreadId), initialBread);
+    tx.set(path(admin, 'publicBreads', newBreadId), publicNewBread);
+  }));
+  assert.equal((await getDoc(path(guest, 'publicBreads', newBreadId))).data().price, 3800);
+  await assertFails(runTransaction(admin, async tx => {
+    tx.set(path(admin, 'inventory', 'bad-photo'), { ...initialBread, name: '사진 오류' });
+    tx.set(path(admin, 'publicBreads', 'bad-photo'), { ...publicNewBread, name: '사진 오류', photoData: 'javascript:alert(1)' });
+  }));
   await assertSucceeds(getDocs(collection(guest, 'stores', 'store-a', 'reservationSlots')));
   await assertFails(getDocs(collection(guest, 'stores', 'store-a', 'reservations')));
   await assertSucceeds(reserve(token));
   const created = await assertSucceeds(getDoc(path(guest, 'reservations', token)));
   assert.equal(created.data().status, 'pending');
   assert.deepEqual(Object.keys(created.data().messages), ['received']);
+  await assertFails(reserve(token));
+  assert.equal((await getDoc(path(guest, 'reservationDays', dayId))).data().requestCount, 1, 'retry cannot add a second request');
   await assertFails(getDocs(collection(other, 'stores', 'store-a', 'reservations')));
   await assertFails(getDoc(path(guest, 'reservations', 'not-a-real-token')));
   await assertFails(reserve(token3, 2));
   await assertSucceeds(reserve(token2));
   await assertFails(reserve(token3));
+  await assertFails(changeStatus(token2, 'expired'));
 
   const two = await Promise.allSettled([changeStatus(token, 'confirmed'), changeStatus(token2, 'confirmed')]);
   assert.equal(two.filter(result => result.status === 'fulfilled').length, 1, 'only one confirmation can use the last reservation bread');
   const confirmedId = (await getDoc(path(staff, 'reservations', token))).data().status === 'confirmed' ? token : token2;
+  const unconfirmedId = confirmedId === token ? token2 : token;
+  assert.equal((await getDoc(path(staff, 'reservations', unconfirmedId))).data().messages.status_confirmed, undefined, 'failed confirmation sends no announcement');
   const pool = await getDoc(path(staff, 'reservationPools', 'salt'));
   assert.equal(pool.data().availableQty, 0);
   assert.equal(pool.data().securedQty, 1);
@@ -112,6 +132,10 @@ try {
   await assertFails(updateDoc(path(admin, 'reservationPools', 'salt'), { securedQty: 100, updatedAt: serverTimestamp() }));
   await assertSucceeds(updateDoc(path(admin, 'reservations', otherId), { accessActive: false, updatedAt: serverTimestamp() }));
   await assertFails(getDoc(path(guest, 'reservations', otherId)));
+  await env.withSecurityRulesDisabled(async context => {
+    await updateDoc(path(context.firestore(), 'reservations', otherId), { pickupAt: Timestamp.fromDate(new Date(Date.now() - 60_000)) });
+  });
+  await assertSucceeds(changeStatus(otherId, 'expired'));
 
   await assertSucceeds(setDoc(path(admin, 'materials', 'butter'), { name: '버터', unit: 'kg', vendors: '가상 거래처', active: true, updatedAt: serverTimestamp() }));
   await assertFails(getDoc(path(staff, 'materials', 'butter')));

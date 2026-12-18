@@ -32,7 +32,7 @@ function publicStoreCards() {
     store: { id, name: store.name, address: store.address, nextBake: store.nextBake || '', live: true },
     updatedAt: (state.publicBreads.get(id) || []).map(bread => iso(bread.updatedAt)).filter(Boolean).sort().at(-1) || iso(store.updatedAt),
     breads: (state.publicBreads.get(id) || []).map(bread => ({
-      id: bread.id, name: bread.name, price: bread.price, emoji: bread.emoji || '🍞', photo: bread.photo || 2,
+      id: bread.id, name: bread.name, price: bread.price, emoji: bread.emoji || '🍞', photo: bread.photo || 2, photoData: bread.photoData || '',
       live: true, availability: bread.availability, staleMinutes: store.staleMinutes || 30,
       qtyUpdatedAt: iso(bread.updatedAt), syncError: Boolean(bread.syncError),
     })),

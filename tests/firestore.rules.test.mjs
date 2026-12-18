@@ -50,6 +50,23 @@ try {
   const changed = await assertSucceeds(getDoc(ref(staffA, 'store-a', 'inventory', 'salt')));
   if (changed.data().qty !== 2) throw new Error('Atomic stock change failed');
   await assertFails(setDoc(ref(staffA, 'store-a', 'stockLogs', eventId), { eventId, breadId: 'salt', kind: 'produce', amount: 1, beforeQty: 2, afterQty: 3, actorUid: 'staff-a', at: serverTimestamp() }));
+  async function adjust(id, kind, undoOf = '') {
+    return runTransaction(staffA, async tx => {
+      const inventoryRef = ref(staffA, 'store-a', 'inventory', 'salt');
+      const publicRef = ref(staffA, 'store-a', 'publicBreads', 'salt');
+      const logRef = ref(staffA, 'store-a', 'stockLogs', id);
+      const before = (await tx.get(inventoryRef)).data().qty;
+      const after = before + (kind === 'produce' ? 1 : -1);
+      tx.update(inventoryRef, { qty: after, status: after ? 'selling' : 'soldout', updatedAt: serverTimestamp(), lastEventId: id });
+      tx.update(publicRef, { availability: after ? 'available' : 'soldout', updatedAt: serverTimestamp() });
+      tx.set(logRef, { eventId: id, breadId: 'salt', kind, amount: 1, beforeQty: before, afterQty: after, actorUid: 'staff-a', at: serverTimestamp(), ...(undoOf ? { undoOf } : {}) });
+    });
+  }
+  await assertSucceeds(adjust('event-sale-001', 'sale'));
+  await assertFails(adjust('event-undo-old', 'waste', eventId));
+  await assertSucceeds(adjust('event-produce-002', 'produce'));
+  await assertSucceeds(adjust('event-undo-002', 'waste', 'event-produce-002'));
+  if ((await getDoc(ref(staffA, 'store-a', 'inventory', 'salt'))).data().qty !== 1) throw new Error('Undo changed the wrong quantity');
   console.log('A-stage rules: public status, store isolation, atomic stock/log update passed');
 } finally {
   await env.cleanup();

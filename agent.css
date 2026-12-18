@@ -31,6 +31,10 @@
 .agent-bubble.from-staff{background:#eaf3e9}
 .agent-bubble p{white-space:pre-wrap;margin:4px 0 0;line-height:1.5}
 .agent-bubble small{margin:0;font-size:11px}
+.agent-history{margin:10px 0;color:#66594d;font-size:12px}
+.agent-history summary{cursor:pointer;font-weight:800}
+.agent-history li{margin:5px 0}
+.agent-photo-preview{display:block;width:min(100%,240px);aspect-ratio:1;object-fit:contain;background:#f4efe8;border:1px solid #e7dccd;border-radius:10px}
 .agent-owner-panel{margin-top:18px}
 .agent-command{display:flex;gap:8px;margin:14px 0 7px}
 .agent-command input{flex:1}

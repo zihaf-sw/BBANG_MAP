@@ -12,17 +12,39 @@ const eventId = prefix => `${prefix}_${crypto.randomUUID().replaceAll('-', '')}`
 const entries = data => Object.values(data?.messages || {}).sort((a, b) => timeMillis(a.at) - timeMillis(b.at));
 const conversation = data => entries(data).map(message => `<div class="agent-bubble from-${esc(message.sender)}"><small>${message.sender === 'customer' ? '손님' : message.sender === 'staff' ? '매장' : '자동 안내'} · ${kstTime(message.at)}${message.category ? ` · ${esc(message.category)}` : ''}</small><p>${esc(message.text)}</p></div>`).join('');
 
+async function shrinkBreadPhoto(file) {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 15 * 1024 * 1024) throw new Error('JPG·PNG·WebP 사진을 15MB 이하로 선택해 주세요.');
+  const bitmap = await createImageBitmap(file);
+  try {
+    for (const maxSide of [720, 600, 480, 360]) {
+      const canvas = document.createElement('canvas');
+      const ratio = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * ratio));
+      canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const data = canvas.toDataURL('image/jpeg', 0.72);
+      if (data.length <= 150000) return data;
+    }
+    throw new Error('사진을 충분히 줄이지 못했어요. 다른 사진을 선택해 주세요.');
+  } finally { bitmap.close?.(); }
+}
+
 export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustStock }) {
   const state = {
     storeId: '', dayDocs: [], slots: [], pools: [], reservations: [], materials: [], orderDrafts: [],
     selectedReservationId: '', currentReservation: null, reservationToken: new URLSearchParams(location.search).get('reservation') || '',
     pendingReservationToken: '', pendingMessageKeys: new Map(), replyDrafts: new Map(),
     commandText: '', commandPreview: null, voiceEnabled: false, listening: false, busy: false,
+    newBreadName: '', newBreadPrice: '', newBreadEmoji: '', newBreadPhoto: '', photoBusy: false, photoError: '',
     error: '', success: '', reservationError: '', agentTab: 'reservations', reservationFilter: 'active', inquiryFilter: 'unread',
     lastStockAction: null,
   };
   const stop = [];
   let stopReservation = () => {};
+  const expiringReservations = new Set();
   const customerPanel = !liveOwner ? document.createElement('section') : null;
   const ownerPanel = liveOwner ? document.createElement('section') : null;
   if (customerPanel) {
@@ -51,6 +73,7 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
   function collectionRef(name) { return collection(db, 'stores', state.storeId, name); }
   function ref(name, id) { return doc(db, 'stores', state.storeId, name, id); }
   function render() { if (liveOwner) renderOwner(); else renderCustomer(); }
+  if (liveOwner) setInterval(() => { if (state.storeId && getOwnerState().member) void expirePastReservations(); }, 60_000);
 
   function afterPublicRender(selected) {
     if (!customerPanel) return;
@@ -109,7 +132,7 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
     const options = slots.map(slot => `<option value="${esc(slot.id)}">${esc(breads.get(slot.breadId)?.name || '빵')} · ${kstTime(slot.pickupAt)} · ${number(state.dayDocs.find(day => day.id === slot.dayId)?.maxPerRequest || 1)}개까지</option>`).join('');
     customerPanel.innerHTML = `<div class="agent-section-head"><div><span class="agent-kicker">PICKUP</span><h2>오늘 빵 픽업 요청</h2><p>매장이 빵을 따로 확보하고 확정하면 이 화면에 표시돼요. 결제는 매장에서 해 주세요.</p></div></div>${note}${success}
       <div class="agent-two-col"><div class="agent-card"><h3>픽업 요청하기</h3>${slots.length ? `<form id="agentReserveForm" class="agent-form"><label>빵·픽업 시간<select name="slot" required>${options}</select></label><div class="agent-inline"><label>수량<input name="quantity" type="number" min="1" max="20" value="1" required></label><label>확인용 이름<input name="nickname" maxlength="20" placeholder="예: 소연" required></label></div><button class="agent-primary" type="submit" ${state.busy ? 'disabled' : ''}>확인 대기로 요청</button></form>` : '<p class="agent-muted">지금 요청 가능한 시간이 없어요. 매장이 픽업 시간을 열면 여기에 표시돼요.</p>'}<small>현장 판매 재고와 픽업 예약용 빵은 별도로 관리돼요. 외부 알림은 보내지 않아요.</small></div>
-      <div class="agent-card"><h3>내 예약·문의</h3>${detail ? `<div class="agent-reservation-summary"><strong>${esc(RESERVATION_STATUS[detail.status] || detail.status)}</strong><span>${esc(detail.breadName)} ${number(detail.quantity)}개 · ${kstTime(detail.pickupAt)}</span><small>${esc(detail.nickname)} · ${detail.reason ? `사유: ${esc(detail.reason)}` : '매장 답장을 이 화면에서 확인할 수 있어요.'}</small></div><div class="agent-conversation">${conversation(detail)}</div><form id="agentCustomerMessage" class="agent-form"><label>매장에 문의<textarea name="message" rows="2" maxlength="500" placeholder="시간·수량 변경, 취소 또는 성분 문의를 남겨주세요" required></textarea></label><button class="agent-secondary" type="submit" ${state.busy ? 'disabled' : ''}>문의 보내기</button></form><div class="agent-actions"><button type="button" data-customer-template="픽업 시간을 변경하고 싶어요.">시간 변경 요청</button><button type="button" data-customer-template="예약을 취소하고 싶어요.">취소 요청</button><button type="button" data-copy-reservation>예약 링크 복사</button></div><small>이 링크를 가진 사람은 예약을 볼 수 있어요. 다른 사람에게 공유하지 마세요.</small>` : `<p class="agent-muted">${esc(state.reservationError || '예약을 보내면 이 자리에서 상태와 매장 답장을 확인할 수 있어요.')}</p>`}</div></div>`;
+      <div class="agent-card"><h3>내 예약·문의</h3>${detail ? `<div class="agent-reservation-summary"><strong>${esc(RESERVATION_STATUS[detail.status] || detail.status)}</strong><span>${esc(detail.breadName)} ${number(detail.quantity)}개 · ${kstTime(detail.pickupAt)}</span><small>${esc(detail.nickname)} · ${detail.reason ? `사유: ${esc(detail.reason)}` : '매장 답장을 이 화면에서 확인할 수 있어요.'}</small></div>${detail.status === 'pending' && !validNow(detail.pickupAt) ? '<p class="agent-alert">픽업 시간이 지났어요. 매장의 만료 처리를 기다리거나 문의해 주세요.</p>' : ''}<div class="agent-conversation">${conversation(detail)}</div><form id="agentCustomerMessage" class="agent-form"><label>매장에 문의<textarea name="message" rows="2" maxlength="500" placeholder="시간·수량 변경, 취소 또는 성분 문의를 남겨주세요" required></textarea></label><button class="agent-secondary" type="submit" ${state.busy ? 'disabled' : ''}>문의 보내기</button></form><div class="agent-actions"><button type="button" data-customer-template="픽업 시간을 변경하고 싶어요.">시간 변경 요청</button><button type="button" data-customer-template="예약을 취소하고 싶어요.">취소 요청</button><button type="button" data-copy-reservation>예약 링크 복사</button></div><small>이 링크를 가진 사람은 예약을 볼 수 있어요. 다른 사람에게 공유하지 마세요.</small>` : `<p class="agent-muted">${esc(state.reservationError || '예약을 보내면 이 자리에서 상태와 매장 답장을 확인할 수 있어요.')}</p>`}</div></div>`;
   }
 
   async function createReservation(slotId, nickname, quantity) {
@@ -132,6 +155,7 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
           quantity, pickupAt: liveSlot.data().pickupAt, slotId, dayId: slot.dayId,
           nickname, status: 'pending', reason: '', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
           accessActive: true, needsReply: false, restoreOnClose: false, lastMessageId: 'received',
+          events: {},
           messages: { received: { sender: 'auto', text: AUTO_MESSAGE.received, at: serverTimestamp(), eventKey: 'received', category: '' } },
         });
       });
@@ -204,6 +228,7 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
       state.reservations = snapshot.docs.map(item => ({ id: item.id, ...item.data() })).sort((a, b) => timeMillis(b.createdAt) - timeMillis(a.createdAt));
       if (!state.selectedReservationId && state.reservations.length) state.selectedReservationId = state.reservations[0].id;
       renderOwner();
+      void expirePastReservations();
     });
     sub(collectionRef('reservationDays'), snapshot => { state.dayDocs = snapshot.docs.map(item => ({ id: item.id, ...item.data() })); renderOwner(); });
     sub(collectionRef('reservationSlots'), snapshot => { state.slots = snapshot.docs.map(item => ({ id: item.id, ...item.data() })); renderOwner(); });
@@ -216,6 +241,15 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
   }
 
   function selectedReservation() { return state.reservations.find(item => item.id === state.selectedReservationId); }
+  async function expirePastReservations() {
+    for (const item of state.reservations.filter(reservation => reservation.status === 'pending' && !validNow(reservation.pickupAt))) {
+      if (expiringReservations.has(item.id)) continue;
+      expiringReservations.add(item.id);
+      try { await changeStatus(item.id, 'expired', '', false, true); }
+      catch { /* Offline or a second employee already changed this reservation. */ }
+      finally { expiringReservations.delete(item.id); }
+    }
+  }
   function todayDay() { return state.dayDocs.find(item => item.id === kstDay()); }
   function ownerBanner() {
     const note = state.error ? `<p class="agent-alert" role="alert">${esc(state.error)}</p>` : '';
@@ -234,10 +268,11 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
 
   function reservationMarkup(inquiries = false) {
     const selected = selectedReservation();
+    const historyHtml = selected ? Object.values(selected.events || {}).sort((a, b) => timeMillis(a.at) - timeMillis(b.at)).map(item => `<li>${kstTime(item.at)} · ${esc(RESERVATION_STATUS[item.from] || item.from)} → ${esc(RESERVATION_STATUS[item.to] || item.to)} · 직원 ${esc(item.actorUid.slice(0, 8))}</li>`).join('') : '';
     const list = state.reservations.filter(item => inquiries ? (state.inquiryFilter === 'unread' ? item.needsReply : !item.needsReply && entries(item).some(message => message.sender === 'customer')) : state.reservationFilter === 'active' ? ['pending', 'confirmed'].includes(item.status) : true);
     const listHtml = list.map(item => `<button type="button" data-select-reservation="${esc(item.id)}" class="${selected?.id === item.id ? 'selected' : ''}"><strong>${esc(item.nickname)} · ${esc(item.breadName)} ${number(item.quantity)}개</strong><span>${kstTime(item.pickupAt)} · <span class="agent-badge">${esc(RESERVATION_STATUS[item.status] || item.status)}</span></span>${item.needsReply ? '<small>● 답변 필요</small>' : ''}</button>`).join('') || `<p class="agent-muted">${inquiries ? '답변을 기다리는 문의가 없어요.' : '표시할 예약이 없어요.'}</p>`;
     const buttons = (STATUS_NEXT[selected?.status] || []).map(status => `<button type="button" data-agent-status="${status}" ${state.busy ? 'disabled' : ''}>${esc(RESERVATION_STATUS[status])}</button>`).join('');
-    const detail = selected ? `<div class="agent-reservation-summary"><strong>${esc(RESERVATION_STATUS[selected.status])}</strong><span>${esc(selected.breadName)} ${number(selected.quantity)}개 · ${kstTime(selected.pickupAt)}</span><small>확인용 이름: ${esc(selected.nickname)}${selected.reason ? ` · 사유: ${esc(selected.reason)}` : ''}</small></div><div class="agent-conversation">${conversation(selected)}</div><form id="agentStaffReply" class="agent-reply"><input type="hidden" name="reservationId" value="${esc(selected.id)}"><label>직원 답장<textarea name="reply" maxlength="500" rows="3" placeholder="고객에게 보낼 내용을 확인해 주세요" required>${esc(state.replyDrafts.get(selected.id) || '')}</textarea></label><div class="agent-actions"><button class="agent-primary" type="submit" ${state.busy ? 'disabled' : ''}>답장 보내기</button><button type="button" data-agent-mic>🎙️ 답장 말하기</button></div></form>${buttons ? `<div class="agent-actions">${buttons}</div><label class="agent-form">거절·취소·미수령 사유<input data-status-reason maxlength="200" placeholder="예: 준비할 수 없어요"></label>${selected.status === 'confirmed' ? '<label class="agent-checkbox"><input type="checkbox" data-restore-pool>현물을 확인했고 예약용 재고로 다시 돌릴 수 있어요</label>' : ''}` : ''}${getOwnerState().member?.role === 'admin' && selected.accessActive ? '<div class="agent-actions"><button type="button" data-revoke-reservation>예약 링크 접근 중지</button></div>' : ''}` : '<p class="agent-muted">왼쪽 예약을 선택해 주세요.</p>';
+    const detail = selected ? `<div class="agent-reservation-summary"><strong>${esc(RESERVATION_STATUS[selected.status])}</strong><span>${esc(selected.breadName)} ${number(selected.quantity)}개 · ${kstTime(selected.pickupAt)}</span><small>확인용 이름: ${esc(selected.nickname)}${selected.reason ? ` · 사유: ${esc(selected.reason)}` : ''}</small></div><div class="agent-conversation">${conversation(selected)}</div>${historyHtml ? `<details class="agent-history"><summary>상태 변경 기록</summary><ul>${historyHtml}</ul></details>` : ""}<form id="agentStaffReply" class="agent-reply"><input type="hidden" name="reservationId" value="${esc(selected.id)}"><label>직원 답장<textarea name="reply" maxlength="500" rows="3" placeholder="고객에게 보낼 내용을 확인해 주세요" required>${esc(state.replyDrafts.get(selected.id) || '')}</textarea></label><div class="agent-actions"><button class="agent-primary" type="submit" ${state.busy ? 'disabled' : ''}>답장 보내기</button><button type="button" data-agent-mic>🎙️ 답장 말하기</button></div></form>${buttons ? `<div class="agent-actions">${buttons}</div><label class="agent-form">거절·취소·미수령 사유<input data-status-reason maxlength="200" placeholder="예: 준비할 수 없어요"></label>${selected.status === 'confirmed' ? '<label class="agent-checkbox"><input type="checkbox" data-restore-pool>현물을 확인했고 예약용 재고로 다시 돌릴 수 있어요</label>' : ''}` : ''}${getOwnerState().member?.role === 'admin' && selected.accessActive ? '<div class="agent-actions"><button type="button" data-revoke-reservation>예약 링크 접근 중지</button></div>' : ''}` : '<p class="agent-muted">왼쪽 예약을 선택해 주세요.</p>';
     return `<div class="agent-owner-layout"><div class="agent-card"><h3>${inquiries ? '고객 문의' : '픽업 예약'}</h3>${inquiries ? `<div class="agent-filter"><button type="button" data-inquiry-filter="unread" class="${state.inquiryFilter === 'unread' ? 'active' : ''}">답변 필요</button><button type="button" data-inquiry-filter="done" class="${state.inquiryFilter === 'done' ? 'active' : ''}">처리 완료</button></div>` : `<div class="agent-filter"><button type="button" data-reservation-filter="active" class="${state.reservationFilter === 'active' ? 'active' : ''}">진행 중</button><button type="button" data-reservation-filter="all" class="${state.reservationFilter === 'all' ? 'active' : ''}">전체</button></div>`}<div class="agent-list">${listHtml}</div></div><div class="agent-card"><h3>예약과 대화</h3>${detail}</div></div>`;
   }
 
@@ -261,13 +296,17 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
     return `<div class="agent-card" style="margin-top:14px"><h3>음성 품목 별칭</h3><p class="agent-muted">등록한 이름만 재고 음성 명령에 연결돼요. 쉼표로 구분해 최대 5개까지 적어 주세요.</p><form id="agentAliasForm" class="agent-form"><label>빵<select name="breadId">${breads.map(item => `<option value="${esc(item.id)}">${esc(item.name)}</option>`).join('')}</select></label><label>별칭<input name="aliases" maxlength="100" placeholder="예: 시오빵, 소금빵이"></label><button class="agent-secondary" type="submit">별칭 저장</button></form><div class="agent-actions">${breads.map(item => `<span class="agent-badge">${esc(item.name)}: ${esc((item.aliases || []).join(', ') || '없음')}</span>`).join('')}</div></div>`;
   }
 
+  function menuMarkup() {
+    return `<div class="agent-card" style="margin-top:14px"><h3>새 빵 등록</h3><p class="agent-muted">이름과 가격을 등록하면 손님 화면에 표시돼요. 처음 재고는 0개이며, 등록 후 생산 추가로 반영해 주세요.</p><form id="agentBreadForm" class="agent-form"><div class="agent-inline"><label>빵 이름<input name="breadName" maxlength="24" value="${esc(state.newBreadName)}" required></label><label>가격 (원)<input name="breadPrice" type="number" min="0" max="1000000" step="1" value="${esc(state.newBreadPrice)}" required></label></div><label>아이콘<input name="breadEmoji" maxlength="8" value="${esc(state.newBreadEmoji)}" placeholder="예: 🥖"></label><label>직접 찍은 사진 (선택)<input type="file" data-bread-photo accept="image/jpeg,image/png,image/webp"></label>${state.photoBusy ? '<p class="agent-muted">사진을 줄이는 중이에요…</p>' : ''}${state.photoError ? `<p class="agent-alert">${esc(state.photoError)}</p>` : ''}${state.newBreadPhoto ? `<img class="agent-photo-preview" src="${state.newBreadPhoto}" alt="등록할 빵 사진 전체 미리보기">` : ''}<small>JPG·PNG·WebP, 원본 15MB 이하. 등록 전에 미리보고, 사진 전체가 보이게 표시해요.</small><button class="agent-primary" type="submit" ${state.busy || state.photoBusy ? 'disabled' : ''}>빵 등록</button></form></div>`;
+  }
+
   function renderOwner() {
     if (!ownerPanel || !state.storeId || !getOwnerState().member) return;
     const admin = getOwnerState().member.role === 'admin';
-    ownerPanel.innerHTML = `${assistantMarkup()}${ownerBanner()}<div class="agent-tabs"><button type="button" data-agent-tab="reservations" class="${state.agentTab === 'reservations' ? 'active' : ''}">픽업 예약</button><button type="button" data-agent-tab="inquiries" class="${state.agentTab === 'inquiries' ? 'active' : ''}">고객 문의함 ${state.reservations.filter(item => item.needsReply).length ? `(${state.reservations.filter(item => item.needsReply).length})` : ''}</button>${admin ? `<button type="button" data-agent-tab="settings" class="${state.agentTab === 'settings' ? 'active' : ''}">픽업 설정</button><button type="button" data-agent-tab="orders" class="${state.agentTab === 'orders' ? 'active' : ''}">재료 발주</button>` : ''}</div>${state.agentTab === 'settings' && admin ? settingsMarkup() + aliasesMarkup() : state.agentTab === 'orders' && admin ? ordersMarkup() : reservationMarkup(state.agentTab === 'inquiries')}`;
+    ownerPanel.innerHTML = `${assistantMarkup()}${ownerBanner()}<div class="agent-tabs"><button type="button" data-agent-tab="reservations" class="${state.agentTab === 'reservations' ? 'active' : ''}">픽업 예약</button><button type="button" data-agent-tab="inquiries" class="${state.agentTab === 'inquiries' ? 'active' : ''}">고객 문의함 ${state.reservations.filter(item => item.needsReply).length ? `(${state.reservations.filter(item => item.needsReply).length})` : ''}</button>${admin ? `<button type="button" data-agent-tab="settings" class="${state.agentTab === 'settings' ? 'active' : ''}">픽업 설정</button><button type="button" data-agent-tab="orders" class="${state.agentTab === 'orders' ? 'active' : ''}">재료 발주</button>` : ''}</div>${state.agentTab === 'settings' && admin ? settingsMarkup() + aliasesMarkup() + menuMarkup() : state.agentTab === 'orders' && admin ? ordersMarkup() : reservationMarkup(state.agentTab === 'inquiries')}`;
   }
 
-  async function changeStatus(reservationId, status, reason, restoreOnClose) {
+  async function changeStatus(reservationId, status, reason, restoreOnClose, silent = false) {
     const reservationRef = ref('reservations', reservationId);
     await runTransaction(db, async transaction => {
       const currentSnapshot = await transaction.get(reservationRef);
@@ -291,10 +330,11 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
       });
       transaction.update(reservationRef, {
         status, reason: reason.trim(), restoreOnClose: Boolean(restoreOnClose), updatedAt: serverTimestamp(), lastMessageId: key,
+        events: { ...current.events, [key]: { actorUid: auth.currentUser.uid, from: current.status, to: status, at: serverTimestamp() } },
         messages: { ...current.messages, [key]: { sender: 'auto', text: AUTO_MESSAGE[status], at: serverTimestamp(), eventKey: key, category: '' } },
       });
     });
-    state.success = `예약을 ${RESERVATION_STATUS[status]} 상태로 변경하고 고객 화면에 안내했어요.`;
+    if (!silent) state.success = `예약을 ${RESERVATION_STATUS[status]} 상태로 변경하고 고객 화면에 안내했어요.`;
   }
 
   async function sendStaffReply(reservationId, text) {
@@ -365,6 +405,26 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
     if (state.materials.some(item => item.name === name && item.active !== false)) throw new Error('같은 이름의 재료가 이미 있어요.');
     await setDoc(ref('materials', crypto.randomUUID()), { name, unit, vendors, active: true, updatedAt: serverTimestamp() });
     state.success = `${name} 재료를 등록했어요.`;
+  }
+
+  async function saveBread(form) {
+    if (getOwnerState().member?.role !== 'admin') throw new Error('관리자만 빵을 등록할 수 있어요.');
+    const name = String(form.get('breadName') || '').trim();
+    const price = Number(form.get('breadPrice'));
+    const emoji = String(form.get('breadEmoji') || '').trim() || '🍞';
+    if (!name || name.length > 24 || !Number.isInteger(price) || price < 0 || price > 1000000 || emoji.length > 8 || state.photoBusy) throw new Error('빵 이름·가격·사진 처리를 확인해 주세요.');
+    if (getOwnerState().inventory.some(item => item.name === name)) throw new Error('같은 이름의 빵이 이미 있어요.');
+    const id = `bread-${crypto.randomUUID()}`;
+    const inventoryRef = ref('inventory', id);
+    const publicRef = ref('publicBreads', id);
+    await runTransaction(db, async transaction => {
+      const [inventory, publicBread] = await Promise.all([transaction.get(inventoryRef), transaction.get(publicRef)]);
+      if (inventory.exists() || publicBread.exists()) throw new Error('빵 ID가 겹쳤어요. 다시 시도해 주세요.');
+      transaction.set(inventoryRef, { name, qty: 0, reservedQty: 0, securedQty: 0, status: 'soldout', lastEventId: 'seed', updatedAt: serverTimestamp() });
+      transaction.set(publicRef, { name, price, emoji, photo: 2, availability: 'soldout', updatedAt: serverTimestamp(), ...(state.newBreadPhoto ? { photoData: state.newBreadPhoto } : {}) });
+    });
+    state.newBreadName = ''; state.newBreadPrice = ''; state.newBreadEmoji = ''; state.newBreadPhoto = '';
+    state.success = `${name}을 등록했어요. 생산 추가로 첫 재고를 반영해 주세요.`;
   }
 
   async function saveOrderDraft({ materialId, quantity, vendor, note = '' }) {
@@ -474,7 +534,7 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
 
   async function ownerSubmit(event) {
     const id = event.target.id;
-    if (!['agentCommandForm', 'agentStaffReply', 'agentDayForm', 'agentPoolForm', 'agentAliasForm', 'agentMaterialForm', 'agentOrderForm'].includes(id)) return;
+    if (!['agentCommandForm', 'agentStaffReply', 'agentDayForm', 'agentPoolForm', 'agentAliasForm', 'agentBreadForm', 'agentMaterialForm', 'agentOrderForm'].includes(id)) return;
     event.preventDefault();
     const form = new FormData(event.target);
     if (id === 'agentCommandForm') { prepareCommand(String(form.get('command') || '')); renderOwner(); return; }
@@ -487,6 +547,7 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
         if (!text || text.length > 500) throw new Error('답장 내용을 확인해 주세요.');
         await sendStaffReply(reservationId, text);
       } else if (id === 'agentDayForm') await saveDay(form);
+      else if (id === 'agentBreadForm') await saveBread(form);
       else if (id === 'agentAliasForm') {
         if (getOwnerState().member?.role !== 'admin') throw new Error('관리자만 별칭을 바꿀 수 있어요.');
         const breadId = String(form.get('breadId') || '');
@@ -556,10 +617,22 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
   function ownerInput(event) {
     if (event.target.name === 'command') state.commandText = event.target.value;
     if (event.target.name === 'reply') state.replyDrafts.set(state.selectedReservationId, event.target.value);
+    if (event.target.name === 'breadName') state.newBreadName = event.target.value;
+    if (event.target.name === 'breadPrice') state.newBreadPrice = event.target.value;
+    if (event.target.name === 'breadEmoji') state.newBreadEmoji = event.target.value;
   }
-  function ownerChange(event) {
+  async function ownerChange(event) {
     if (event.target.matches('[data-voice-feedback]')) state.voiceEnabled = event.target.checked;
     if (event.target.matches('[data-command-vendor]')) state.commandVendor = event.target.value;
+    if (event.target.matches('[data-bread-photo]')) {
+      const file = event.target.files?.[0];
+      state.newBreadPhoto = ''; state.photoError = '';
+      if (!file) { renderOwner(); return; }
+      state.photoBusy = true; renderOwner();
+      try { state.newBreadPhoto = await shrinkBreadPhoto(file); }
+      catch (error) { state.photoError = readableError(error); }
+      finally { state.photoBusy = false; renderOwner(); }
+    }
   }
   return { afterPublicRender, afterOwnerRender };
 }
