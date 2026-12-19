@@ -1,5 +1,5 @@
 import { collection, doc, getDoc, onSnapshot, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc } from 'firebase/firestore';
-import { AUTO_MESSAGE, RESERVATION_STATUS, STATUS_NEXT, breadNameMatches, inquiryCategory, kstDay, kstTime, parseOrderCommand, parseReplyDraft, parseStockCommand, pickupDate } from './agent-domain.js';
+import { AUTO_MESSAGE, RESERVATION_STATUS, STATUS_NEXT, breadNameMatches, breadPhotoForName, inquiryCategory, kstDay, kstTime, parseBreadRegistrationCommand, parseOrderCommand, parseReplyDraft, parseStockCommand, pickupDate } from './agent-domain.js';
 import './agent.css';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -34,7 +34,7 @@ async function shrinkBreadPhoto(file) {
 
 export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustStock }) {
   const state = {
-    storeId: '', dayDocs: [], slots: [], pools: [], reservations: [], materials: [], orderDrafts: [],
+    storeId: '', dayDocs: [], slots: [], pools: [], reservations: [], customerFeedback: [], materials: [], orderDrafts: [],
     selectedReservationId: '', currentReservation: null, reservationToken: new URLSearchParams(location.search).get('reservation') || '',
     pendingReservationToken: '', pendingMessageKeys: new Map(), replyDrafts: new Map(),
     commandText: '', commandPreview: null, voiceEnabled: false, listening: false, busy: false,
@@ -221,14 +221,21 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
     if (id === state.storeId) { renderOwner(); return; }
     unsubscribeAll();
     state.storeId = id;
-    state.dayDocs = []; state.slots = []; state.pools = []; state.reservations = []; state.materials = []; state.orderDrafts = [];
+    state.dayDocs = []; state.slots = []; state.pools = []; state.reservations = []; state.customerFeedback = []; state.materials = []; state.orderDrafts = [];
     state.selectedReservationId = ''; state.commandPreview = null;
     if (!id) return;
     sub(collectionRef('reservations'), snapshot => {
+      const hadWaitingInquiry = state.reservations.some(item => item.needsReply);
       state.reservations = snapshot.docs.map(item => ({ id: item.id, ...item.data() })).sort((a, b) => timeMillis(b.createdAt) - timeMillis(a.createdAt));
+      if (!hadWaitingInquiry && state.reservations.some(item => item.needsReply)) state.agentTab = 'inquiries';
       if (!state.selectedReservationId && state.reservations.length) state.selectedReservationId = state.reservations[0].id;
       renderOwner();
       void expirePastReservations();
+    });
+    sub(collectionRef('customerFeedback'), snapshot => {
+      state.customerFeedback = snapshot.docs.map(item => ({ id: item.id, ...item.data() })).sort((a, b) => timeMillis(b.createdAt) - timeMillis(a.createdAt));
+      if (state.customerFeedback.some(item => item.status === 'new')) state.agentTab = 'inquiries';
+      renderOwner();
     });
     sub(collectionRef('reservationDays'), snapshot => { state.dayDocs = snapshot.docs.map(item => ({ id: item.id, ...item.data() })); renderOwner(); });
     sub(collectionRef('reservationSlots'), snapshot => { state.slots = snapshot.docs.map(item => ({ id: item.id, ...item.data() })); renderOwner(); });
@@ -258,12 +265,13 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
   }
   function assistantMarkup() {
     const preview = state.commandPreview;
-    const target = preview?.kind === 'stock' ? `${preview.breadName} +${preview.amount}개`
+    const target = preview?.kind === 'stock' ? `${esc(preview.breadName)} +${preview.amount}개`
+      : preview?.kind === 'bread' ? `${esc(preview.name)} · ${number(preview.price)}원 · 처음 재고 ${number(preview.initialQty)}개 · 사진은 이름에 맞춰 자동 선택`
       : preview?.kind === 'reply' ? `${esc(state.reservations.find(item => item.id === preview.reservationId)?.nickname || '예약 손님')}에게 보낼 답장 초안: ${esc(preview.text)}`
       : preview?.kind === 'order' ? `${esc(preview.materialName)} ${number(preview.quantity)}${esc(preview.unit)} · 발주 초안` : '';
     const vendors = preview?.kind === 'order' && preview.vendors.length > 1 ? `<label>거래처 선택<select data-command-vendor>${preview.vendors.map(name => `<option value="${esc(name)}" ${state.commandVendor === name ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>` : '';
-    const button = preview?.kind === 'stock' ? '재고에 반영' : preview?.kind === 'reply' ? '답장 초안으로 넣기' : '발주 초안 저장';
-    return `<div class="agent-card"><span class="agent-kicker">VOICE ASSISTANT</span><h2>빵지도 도우미</h2><p class="agent-muted">재고 추가·고객 답장·재료 발주를 말하거나 적어 주세요. 적용 전에 내용을 보여드려요.</p><form id="agentCommandForm" class="agent-command"><input name="command" aria-label="도우미에게 명령" value="${esc(state.commandText)}" placeholder="예: 소금빵 12개 추가"><button class="agent-secondary" type="button" data-agent-mic ${state.listening ? 'disabled' : ''}>${state.listening ? '듣는 중…' : '🎙️ 말하기'}</button><button class="agent-primary" type="submit">내용 확인</button></form><label class="agent-checkbox"><input type="checkbox" data-voice-feedback ${state.voiceEnabled ? 'checked' : ''}>음성으로 결과 듣기</label><div class="agent-voice-note">마이크는 버튼을 누를 때만 켜집니다. 음성이 안 되면 같은 칸에 직접 적어 주세요. 녹음 파일은 저장하지 않아요.</div>${preview ? `<div class="agent-preview"><strong>${esc(preview.kind === 'stock' ? '재고 변경 확인' : preview.kind === 'reply' ? '고객 답장 확인' : '발주 초안 확인')}</strong><p>${target}</p>${vendors}<button class="agent-primary" type="button" data-apply-command ${state.busy ? 'disabled' : ''}>${button}</button></div>` : ''}${state.lastStockAction ? `<div class="agent-actions"><span>+${number(state.lastStockAction.amount)}개 반영됨</span><button type="button" data-undo-stock ${state.busy ? 'disabled' : ''}>방금 추가 되돌리기</button></div>` : ''}</div>`;
+    const button = preview?.kind === 'stock' ? '재고에 반영' : preview?.kind === 'bread' ? '빵 등록 확인' : preview?.kind === 'reply' ? '답장 초안으로 넣기' : '발주 초안 저장';
+    return `<div class="agent-card"><span class="agent-kicker">VOICE ASSISTANT</span><h2>빵지도 도우미</h2><p class="agent-muted">빵을 새로 등록하거나 재고 추가·고객 답장·재료 발주를 말하거나 적어 주세요. 적용 전에 내용을 보여드려요.</p><form id="agentCommandForm" class="agent-command"><input name="command" aria-label="도우미에게 명령" value="${esc(state.commandText)}" placeholder="예: 뺑오쇼콜라 4,800원 5개 등록해줘"><button class="agent-secondary" type="button" data-agent-mic ${state.listening ? 'disabled' : ''}>${state.listening ? '듣는 중…' : '🎙️ 말하기'}</button><button class="agent-primary" type="submit">내용 확인</button></form><label class="agent-checkbox"><input type="checkbox" data-voice-feedback ${state.voiceEnabled ? 'checked' : ''}>음성으로 결과 듣기</label><div class="agent-voice-note">새 빵: “뺑 오 쇼콜라, 4천8백원, 5개 등록해줘”. 기존 빵: “소금빵 5개 추가”. 마이크는 버튼을 누를 때만 켜지고 녹음 파일은 저장하지 않아요.</div>${preview ? `<div class="agent-preview"><strong>${esc(preview.kind === 'stock' ? '재고 변경 확인' : preview.kind === 'bread' ? '새 빵 등록 확인' : preview.kind === 'reply' ? '고객 답장 확인' : '발주 초안 확인')}</strong><p>${target}</p>${vendors}<button class="agent-primary" type="button" data-apply-command ${state.busy ? 'disabled' : ''}>${button}</button></div>` : ''}${state.lastStockAction ? `<div class="agent-actions"><span>+${number(state.lastStockAction.amount)}개 반영됨</span><button type="button" data-undo-stock ${state.busy ? 'disabled' : ''}>방금 추가 되돌리기</button></div>` : ''}</div>`;
   }
 
   function reservationMarkup(inquiries = false) {
@@ -274,6 +282,11 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
     const buttons = (STATUS_NEXT[selected?.status] || []).map(status => `<button type="button" data-agent-status="${status}" ${state.busy ? 'disabled' : ''}>${esc(RESERVATION_STATUS[status])}</button>`).join('');
     const detail = selected ? `<div class="agent-reservation-summary"><strong>${esc(RESERVATION_STATUS[selected.status])}</strong><span>${esc(selected.breadName)} ${number(selected.quantity)}개 · ${kstTime(selected.pickupAt)}</span><small>확인용 이름: ${esc(selected.nickname)}${selected.reason ? ` · 사유: ${esc(selected.reason)}` : ''}</small></div><div class="agent-conversation">${conversation(selected)}</div>${historyHtml ? `<details class="agent-history"><summary>상태 변경 기록</summary><ul>${historyHtml}</ul></details>` : ""}<form id="agentStaffReply" class="agent-reply"><input type="hidden" name="reservationId" value="${esc(selected.id)}"><label>직원 답장<textarea name="reply" maxlength="500" rows="3" placeholder="고객에게 보낼 내용을 확인해 주세요" required>${esc(state.replyDrafts.get(selected.id) || '')}</textarea></label><div class="agent-actions"><button class="agent-primary" type="submit" ${state.busy ? 'disabled' : ''}>답장 보내기</button><button type="button" data-agent-mic>🎙️ 답장 말하기</button></div></form>${buttons ? `<div class="agent-actions">${buttons}</div><label class="agent-form">거절·취소·미수령 사유<input data-status-reason maxlength="200" placeholder="예: 준비할 수 없어요"></label>${selected.status === 'confirmed' ? '<label class="agent-checkbox"><input type="checkbox" data-restore-pool>현물을 확인했고 예약용 재고로 다시 돌릴 수 있어요</label>' : ''}` : ''}${getOwnerState().member?.role === 'admin' && selected.accessActive ? '<div class="agent-actions"><button type="button" data-revoke-reservation>예약 링크 접근 중지</button></div>' : ''}` : '<p class="agent-muted">왼쪽 예약을 선택해 주세요.</p>';
     return `<div class="agent-owner-layout"><div class="agent-card"><h3>${inquiries ? '고객 문의' : '픽업 예약'}</h3>${inquiries ? `<div class="agent-filter"><button type="button" data-inquiry-filter="unread" class="${state.inquiryFilter === 'unread' ? 'active' : ''}">답변 필요</button><button type="button" data-inquiry-filter="done" class="${state.inquiryFilter === 'done' ? 'active' : ''}">처리 완료</button></div>` : `<div class="agent-filter"><button type="button" data-reservation-filter="active" class="${state.reservationFilter === 'active' ? 'active' : ''}">진행 중</button><button type="button" data-reservation-filter="all" class="${state.reservationFilter === 'all' ? 'active' : ''}">전체</button></div>`}<div class="agent-list">${listHtml}</div></div><div class="agent-card"><h3>예약과 대화</h3>${detail}</div></div>`;
+  }
+
+  function customerFeedbackMarkup() {
+    const rows = state.customerFeedback.map(item => `<article class="agent-order"><strong>${item.status === 'new' ? '새 의견' : item.status === 'closed' ? '처리 완료' : '확인 중'} · ${kstTime(item.createdAt)}</strong><p>${esc(item.text)}</p>${item.status !== 'closed' ? `<button type="button" data-mark-feedback="${esc(item.id)}">${item.status === 'new' ? '확인했어요' : '처리 완료'}</button>` : ''}</article>`).join('');
+    return `<div class="agent-card"><h3>손님 의견함</h3><p class="agent-muted">고객 화면 하단의 ‘찾는 빵이 있었나요?’에 남긴 내용이에요.</p>${rows || '<p class="agent-muted">새 의견이 없어요.</p>'}</div>`;
   }
 
   function settingsMarkup() {
@@ -297,13 +310,14 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
   }
 
   function menuMarkup() {
-    return `<div class="agent-card" style="margin-top:14px"><h3>새 빵 등록</h3><p class="agent-muted">이름과 가격을 등록하면 손님 화면에 표시돼요. 처음 재고는 0개이며, 등록 후 생산 추가로 반영해 주세요.</p><form id="agentBreadForm" class="agent-form"><div class="agent-inline"><label>빵 이름<input name="breadName" maxlength="24" value="${esc(state.newBreadName)}" required></label><label>가격 (원)<input name="breadPrice" type="number" min="0" max="1000000" step="1" value="${esc(state.newBreadPrice)}" required></label></div><label>아이콘<input name="breadEmoji" maxlength="8" value="${esc(state.newBreadEmoji)}" placeholder="예: 🥖"></label><label>직접 찍은 사진 (선택)<input type="file" data-bread-photo accept="image/jpeg,image/png,image/webp"></label>${state.photoBusy ? '<p class="agent-muted">사진을 줄이는 중이에요…</p>' : ''}${state.photoError ? `<p class="agent-alert">${esc(state.photoError)}</p>` : ''}${state.newBreadPhoto ? `<img class="agent-photo-preview" src="${state.newBreadPhoto}" alt="등록할 빵 사진 전체 미리보기">` : ''}<small>JPG·PNG·WebP, 원본 15MB 이하. 등록 전에 미리보고, 사진 전체가 보이게 표시해요.</small><button class="agent-primary" type="submit" ${state.busy || state.photoBusy ? 'disabled' : ''}>빵 등록</button></form></div>`;
+    return `<div class="agent-card" style="margin-top:14px"><h3>새 빵 등록</h3><p class="agent-muted">이름·가격·처음 수량을 입력하면 손님 화면에 표시돼요. 사진은 빵 이름으로 기본 사진을 자동 선택하고, 직접 찍은 사진을 올리면 그 사진을 우선 사용해요.</p><form id="agentBreadForm" class="agent-form"><div class="agent-inline"><label>빵 이름<input name="breadName" maxlength="24" value="${esc(state.newBreadName)}" required></label><label>가격 (원)<input name="breadPrice" type="number" min="0" max="1000000" step="1" value="${esc(state.newBreadPrice)}" required></label></div><label>처음 매대 수량<input name="initialQty" type="number" min="0" max="1000" step="1" value="0" required></label><label>아이콘<input name="breadEmoji" maxlength="8" value="${esc(state.newBreadEmoji)}" placeholder="예: 🥖"></label><label>직접 찍은 사진 (선택)<input type="file" data-bread-photo accept="image/jpeg,image/png,image/webp"></label>${state.photoBusy ? '<p class="agent-muted">사진을 줄이는 중이에요…</p>' : ''}${state.photoError ? `<p class="agent-alert">${esc(state.photoError)}</p>` : ''}${state.newBreadPhoto ? `<img class="agent-photo-preview" src="${state.newBreadPhoto}" alt="등록할 빵 사진 전체 미리보기">` : ''}<small>이름에 맞는 대표 사진을 자동 선택해요. JPG·PNG·WebP, 원본 15MB 이하 사진을 직접 올리면 자동 선택보다 우선해요.</small><button class="agent-primary" type="submit" ${state.busy || state.photoBusy ? 'disabled' : ''}>빵 등록</button></form></div>`;
   }
 
   function renderOwner() {
     if (!ownerPanel || !state.storeId || !getOwnerState().member) return;
     const admin = getOwnerState().member.role === 'admin';
-    ownerPanel.innerHTML = `${assistantMarkup()}${ownerBanner()}<div class="agent-tabs"><button type="button" data-agent-tab="reservations" class="${state.agentTab === 'reservations' ? 'active' : ''}">픽업 예약</button><button type="button" data-agent-tab="inquiries" class="${state.agentTab === 'inquiries' ? 'active' : ''}">고객 문의함 ${state.reservations.filter(item => item.needsReply).length ? `(${state.reservations.filter(item => item.needsReply).length})` : ''}</button>${admin ? `<button type="button" data-agent-tab="settings" class="${state.agentTab === 'settings' ? 'active' : ''}">픽업 설정</button><button type="button" data-agent-tab="orders" class="${state.agentTab === 'orders' ? 'active' : ''}">재료 발주</button>` : ''}</div>${state.agentTab === 'settings' && admin ? settingsMarkup() + aliasesMarkup() + menuMarkup() : state.agentTab === 'orders' && admin ? ordersMarkup() : reservationMarkup(state.agentTab === 'inquiries')}`;
+    const waitingCount = state.reservations.filter(item => item.needsReply).length + state.customerFeedback.filter(item => item.status === 'new').length;
+    ownerPanel.innerHTML = `${assistantMarkup()}${ownerBanner()}<div class="agent-tabs"><button type="button" data-agent-tab="reservations" class="${state.agentTab === 'reservations' ? 'active' : ''}">픽업 예약</button><button type="button" data-agent-tab="inquiries" class="${state.agentTab === 'inquiries' ? 'active' : ''}">고객 문의함 ${waitingCount ? `(${waitingCount})` : ''}</button>${admin ? `<button type="button" data-agent-tab="settings" class="${state.agentTab === 'settings' ? 'active' : ''}">픽업 설정</button><button type="button" data-agent-tab="orders" class="${state.agentTab === 'orders' ? 'active' : ''}">재료 발주</button>` : ''}</div>${state.agentTab === 'settings' && admin ? settingsMarkup() + aliasesMarkup() + menuMarkup() : state.agentTab === 'orders' && admin ? ordersMarkup() : `${state.agentTab === 'inquiries' ? customerFeedbackMarkup() : ''}${reservationMarkup(state.agentTab === 'inquiries')}`}`;
   }
 
   async function changeStatus(reservationId, status, reason, restoreOnClose, silent = false) {
@@ -407,13 +421,11 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
     state.success = `${name} 재료를 등록했어요.`;
   }
 
-  async function saveBread(form) {
+  async function createBread({ name, price, emoji = '🍞', initialQty = 0 }) {
     if (getOwnerState().member?.role !== 'admin') throw new Error('관리자만 빵을 등록할 수 있어요.');
-    const name = String(form.get('breadName') || '').trim();
-    const price = Number(form.get('breadPrice'));
-    const emoji = String(form.get('breadEmoji') || '').trim() || '🍞';
-    if (!name || name.length > 24 || !Number.isInteger(price) || price < 0 || price > 1000000 || emoji.length > 8 || state.photoBusy) throw new Error('빵 이름·가격·사진 처리를 확인해 주세요.');
-    if (getOwnerState().inventory.some(item => item.name === name)) throw new Error('같은 이름의 빵이 이미 있어요.');
+    name = String(name || '').trim();
+    if (!name || name.length > 24 || !Number.isInteger(price) || price < 0 || price > 1000000 || String(emoji).length > 8 || !Number.isInteger(initialQty) || initialQty < 0 || initialQty > 1000 || state.photoBusy) throw new Error('빵 이름·가격·처음 수량·사진 처리를 확인해 주세요.');
+    if (getOwnerState().inventory.some(item => breadNameMatches(item, name))) throw new Error('같은 이름의 빵이 이미 있어요.');
     const id = `bread-${crypto.randomUUID()}`;
     const inventoryRef = ref('inventory', id);
     const publicRef = ref('publicBreads', id);
@@ -421,10 +433,21 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
       const [inventory, publicBread] = await Promise.all([transaction.get(inventoryRef), transaction.get(publicRef)]);
       if (inventory.exists() || publicBread.exists()) throw new Error('빵 ID가 겹쳤어요. 다시 시도해 주세요.');
       transaction.set(inventoryRef, { name, qty: 0, reservedQty: 0, securedQty: 0, status: 'soldout', lastEventId: 'seed', updatedAt: serverTimestamp() });
-      transaction.set(publicRef, { name, price, emoji, photo: 2, availability: 'soldout', updatedAt: serverTimestamp(), ...(state.newBreadPhoto ? { photoData: state.newBreadPhoto } : {}) });
+      transaction.set(publicRef, { name, price, emoji: String(emoji || '🍞'), photo: breadPhotoForName(name), availability: 'soldout', updatedAt: serverTimestamp(), ...(state.newBreadPhoto ? { photoData: state.newBreadPhoto } : {}) });
     });
+    if (initialQty > 0) await adjustStock(id, 'produce', initialQty);
+    return id;
+  }
+
+  async function saveBread(form) {
+    const name = String(form.get('breadName') || '').trim();
+    const price = Number(form.get('breadPrice'));
+    const emoji = String(form.get('breadEmoji') || '').trim() || '🍞';
+    const initialQty = Number(form.get('initialQty') || 0);
+    if (state.photoBusy) throw new Error('사진 처리가 끝난 뒤 등록해 주세요.');
+    await createBread({ name, price, emoji, initialQty });
     state.newBreadName = ''; state.newBreadPrice = ''; state.newBreadEmoji = ''; state.newBreadPhoto = '';
-    state.success = `${name}을 등록했어요. 생산 추가로 첫 재고를 반영해 주세요.`;
+    state.success = `${name} ${number(initialQty)}개를 등록했어요. ${initialQty ? '손님 화면에도 사진과 재고가 반영됐어요.' : '사진과 메뉴가 손님 화면에 반영됐어요.'}`;
   }
 
   async function saveOrderDraft({ materialId, quantity, vendor, note = '' }) {
@@ -473,6 +496,11 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
       if (!parsed.ok) { state.error = parsed.error; return; }
       if (!state.reservations.some(item => item.id === replyTargetId)) { state.error = '먼저 답장할 예약을 선택해 주세요.'; return; }
       state.commandPreview = { kind: 'reply', text: parsed.text, reservationId: replyTargetId };
+    } else if (/등록/.test(value)) {
+      if (getOwnerState().member?.role !== 'admin') { state.error = '새 빵 등록은 관리자만 할 수 있어요.'; return; }
+      const parsed = parseBreadRegistrationCommand(value, getOwnerState().inventory);
+      if (!parsed.ok) { state.error = parsed.error; return; }
+      state.commandPreview = { kind: 'bread', ...parsed };
     } else {
       const parsed = parseStockCommand(value, getOwnerState().inventory);
       if (!parsed.ok) { state.error = parsed.error; return; }
@@ -510,6 +538,9 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
       const id = await adjustStock(preview.breadId, 'produce', preview.amount);
       state.lastStockAction = { breadId: preview.breadId, amount: preview.amount, eventId: id };
       state.success = `${preview.breadName} ${preview.amount}개를 재고에 반영했어요.`;
+    } else if (preview.kind === 'bread') {
+      await createBread(preview);
+      state.success = `${preview.name}을 ${number(preview.initialQty)}개 등록했어요. 손님 화면에 자동 선택 사진과 가격이 표시돼요.`;
     } else if (preview.kind === 'reply') {
       if (state.selectedReservationId !== preview.reservationId) throw new Error('초안을 만든 예약과 지금 선택한 예약이 달라요. 원래 예약으로 돌아가 주세요.');
       state.replyDrafts.set(preview.reservationId, preview.text);
@@ -573,6 +604,20 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
     if (filter) { state.reservationFilter = filter.dataset.reservationFilter; renderOwner(); return; }
     const inquiryFilter = event.target.closest('[data-inquiry-filter]');
     if (inquiryFilter) { state.inquiryFilter = inquiryFilter.dataset.inquiryFilter; renderOwner(); return; }
+    const markFeedback = event.target.closest('[data-mark-feedback]');
+    if (markFeedback) {
+      if (state.busy) return;
+      const item = state.customerFeedback.find(entry => entry.id === markFeedback.dataset.markFeedback);
+      if (!item) return;
+      state.busy = true; state.error = ''; state.success = ''; renderOwner();
+      try {
+        const nextStatus = item.status === 'new' ? 'seen' : 'closed';
+        await updateDoc(ref('customerFeedback', item.id), { status: nextStatus, updatedAt: serverTimestamp() });
+        state.success = nextStatus === 'seen' ? '의견을 확인했어요.' : '의견을 처리 완료로 바꿨어요.';
+      } catch (error) { state.error = readableError(error); }
+      finally { state.busy = false; renderOwner(); }
+      return;
+    }
     const select = event.target.closest('[data-select-reservation]');
     if (select) { state.selectedReservationId = select.dataset.selectReservation; renderOwner(); return; }
     if (event.target.closest('[data-agent-mic]')) { startVoice(); return; }
@@ -634,5 +679,5 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
       finally { state.photoBusy = false; renderOwner(); }
     }
   }
-  return { afterPublicRender, afterOwnerRender };
+  return { afterPublicRender, afterOwnerRender, openBreadSettings() { state.agentTab = 'settings'; renderOwner(); ownerPanel?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } };
 }
