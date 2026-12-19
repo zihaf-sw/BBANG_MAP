@@ -1,5 +1,5 @@
 import { collection, doc, getDoc, onSnapshot, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc } from 'firebase/firestore';
-import { AUTO_MESSAGE, RESERVATION_STATUS, STATUS_NEXT, inquiryCategory, kstDay, kstTime, parseOrderCommand, parseReplyDraft, parseStockCommand, pickupDate } from './agent-domain.js';
+import { AUTO_MESSAGE, RESERVATION_STATUS, STATUS_NEXT, breadNameMatches, inquiryCategory, kstDay, kstTime, parseOrderCommand, parseReplyDraft, parseStockCommand, pickupDate } from './agent-domain.js';
 import './agent.css';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -457,7 +457,7 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
     const stockQuery = value.match(/^(.+?)\s*재고\s*(?:알려줘|보여줘|\?)$/);
     if (stockQuery) {
       const name = stockQuery[1].trim();
-      const matches = getOwnerState().inventory.filter(item => item.name === name || item.aliases?.includes(name));
+      const matches = getOwnerState().inventory.filter(item => breadNameMatches(item, name));
       if (matches.length !== 1) { state.error = '등록된 빵 이름을 정확히 말해 주세요.'; return; }
       state.success = `${matches[0].name} 매대 수량은 ${number(matches[0].qty)}개예요. 예약용 빵은 픽업 설정에서 별도로 확인해 주세요.`;
       speak(state.success); return;
