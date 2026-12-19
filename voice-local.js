@@ -43,7 +43,8 @@ export async function transcribeKorean(blob, onProgress = () => {}) {
 
     onProgress({ status: 'loading', progress: 0 });
     recognizer = await loadRecognizer(onProgress);
-    const result = await recognizer({ raw: resampled.getChannelData(0), sampling_rate: 16000 }, {
+    const result = await recognizer(resampled.getChannelData(0), {
+      sampling_rate: 16000,
       language: 'korean',
       task: 'transcribe',
     });
