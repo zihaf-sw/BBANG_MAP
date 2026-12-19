@@ -270,7 +270,7 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
       : preview?.kind === 'order' ? `${esc(preview.materialName)} ${number(preview.quantity)}${esc(preview.unit)} · 발주 초안` : '';
     const vendors = preview?.kind === 'order' && preview.vendors.length > 1 ? `<label>거래처 선택<select data-command-vendor>${preview.vendors.map(name => `<option value="${esc(name)}" ${state.commandVendor === name ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>` : '';
     const button = preview?.kind === 'stock' ? '재고에 반영' : preview?.kind === 'bread' ? '빵 등록 확인' : preview?.kind === 'reply' ? '답장 초안으로 넣기' : '발주 초안 저장';
-    return `<div class="agent-card"><span class="agent-kicker">VOICE ASSISTANT</span><h2>빵지도 도우미</h2><p class="agent-muted">빵을 새로 등록하거나 재고 추가·고객 답장·재료 발주를 말하거나 적어 주세요. 적용 전에 내용을 보여드려요.</p><form id="agentCommandForm" class="agent-command"><input name="command" aria-label="도우미에게 명령" value="${esc(state.commandText)}" placeholder="예: 뺑오쇼콜라 4,800원 5개 등록해줘"><button class="agent-secondary" type="button" data-agent-mic ${state.listening ? 'disabled' : ''}>${state.listening ? '듣는 중…' : '🎙️ 말하기'}</button><button class="agent-primary" type="submit">내용 확인</button></form><label class="agent-checkbox"><input type="checkbox" data-voice-feedback ${state.voiceEnabled ? 'checked' : ''}>음성으로 결과 듣기</label><div class="agent-voice-note">새 빵: “뺑 오 쇼콜라, 4천8백원, 5개 등록해줘”. 기존 빵: “소금빵 5개 추가”. 마이크는 버튼을 누를 때만 켜지고 녹음 파일은 저장하지 않아요.</div>${preview ? `<div class="agent-preview"><strong>${esc(preview.kind === 'stock' ? '재고 변경 확인' : preview.kind === 'bread' ? '새 빵 등록 확인' : preview.kind === 'reply' ? '고객 답장 확인' : '발주 초안 확인')}</strong><p>${target}</p>${vendors}<button class="agent-primary" type="button" data-apply-command ${state.busy ? 'disabled' : ''}>${button}</button></div>` : ''}${state.lastStockAction ? `<div class="agent-actions"><span>+${number(state.lastStockAction.amount)}개 반영됨</span><button type="button" data-undo-stock ${state.busy ? 'disabled' : ''}>방금 추가 되돌리기</button></div>` : ''}</div>`;
+    return `<div class="agent-card"><span class="agent-kicker">VOICE ASSISTANT</span><h2>빵지도 도우미</h2><p class="agent-muted">빵을 새로 등록하거나 재고 추가·고객 답장·재료 발주를 말하거나 적어 주세요. 적용 전에 내용을 보여드려요.</p><form id="agentCommandForm" class="agent-command"><input name="command" aria-label="도우미에게 명령" value="${esc(state.commandText)}" placeholder="예: 뺑오쇼콜라 4,800원 5개 등록해줘"><button class="agent-secondary" type="button" data-agent-mic ${state.listening ? 'disabled' : ''}>${state.listening ? '듣는 중…' : '🎙️ 말하기'}</button><button class="agent-primary" type="submit">내용 확인</button></form><label class="agent-checkbox"><input type="checkbox" data-voice-feedback ${state.voiceEnabled ? 'checked' : ''}>음성으로 결과 듣기</label><div class="agent-voice-note">새 빵: “뺑 오 쇼콜라, 4천8백원, 5개 등록해줘”. 기존 빵: “소금빵 5개 추가”. 권한이 차단되면 주소창의 사이트 설정에서 마이크를 허용해 주세요. 녹음 파일은 저장하지 않아요.</div>${preview ? `<div class="agent-preview"><strong>${esc(preview.kind === 'stock' ? '재고 변경 확인' : preview.kind === 'bread' ? '새 빵 등록 확인' : preview.kind === 'reply' ? '고객 답장 확인' : '발주 초안 확인')}</strong><p>${target}</p>${vendors}<button class="agent-primary" type="button" data-apply-command ${state.busy ? 'disabled' : ''}>${button}</button></div>` : ''}${state.lastStockAction ? `<div class="agent-actions"><span>+${number(state.lastStockAction.amount)}개 반영됨</span><button type="button" data-undo-stock ${state.busy ? 'disabled' : ''}>방금 추가 되돌리기</button></div>` : ''}</div>`;
   }
 
   function reservationMarkup(inquiries = false) {
@@ -517,17 +517,44 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
   }
 
   function startVoice() {
+    if (state.listening) return;
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Recognition) { state.error = '이 브라우저는 음성 입력을 지원하지 않아요. 같은 칸에 직접 입력해 주세요.'; renderOwner(); return; }
     const recognition = new Recognition();
     const replyTargetId = state.selectedReservationId;
     recognition.lang = 'ko-KR'; recognition.continuous = false; recognition.interimResults = false;
-    state.listening = true; state.error = ''; renderOwner();
-    recognition.onresult = event => { state.commandText = event.results[0][0].transcript; state.listening = false; prepareCommand(state.commandText, replyTargetId); renderOwner(); };
-    recognition.onerror = () => { state.listening = false; state.error = '음성을 알아듣지 못했어요. 다시 말하거나 직접 입력해 주세요.'; renderOwner(); };
-    recognition.onend = () => { if (state.listening) { state.listening = false; renderOwner(); } };
-    try { recognition.start(); }
-    catch { state.listening = false; state.error = '마이크를 열 수 없어요. 직접 입력해 주세요.'; renderOwner(); }
+    let receivedResult = false;
+    let receivedError = false;
+    state.listening = true; state.error = ''; state.success = '';
+    recognition.onstart = () => { state.success = '듣고 있어요. 이제 빵 이름과 수량을 말해 주세요.'; renderOwner(); };
+    recognition.onresult = event => {
+      receivedResult = true;
+      state.commandText = event.results[0][0].transcript;
+      state.listening = false; state.success = '';
+      prepareCommand(state.commandText, replyTargetId);
+      renderOwner();
+    };
+    recognition.onerror = event => {
+      receivedError = true; state.listening = false; state.success = '';
+      const messages = {
+        'not-allowed': '마이크 권한이 차단돼 있어요. 주소창의 사이트 설정에서 마이크를 허용한 뒤 다시 눌러 주세요.',
+        'service-not-allowed': '이 브라우저에서 음성 인식 서비스가 차단됐어요. 마이크 권한을 확인하거나 같은 칸에 직접 입력해 주세요.',
+        'audio-capture': '마이크를 찾지 못했어요. 기기 마이크 연결과 권한을 확인해 주세요.',
+        'network': '음성 인식 서비스에 연결하지 못했어요. 인터넷 연결을 확인하거나 직접 입력해 주세요.',
+        'no-speech': '말소리가 감지되지 않았어요. 말하기를 누른 뒤 바로 말해 주세요.',
+        'aborted': '음성 입력이 중단됐어요. 다시 눌러 말해 주세요.',
+      };
+      state.error = messages[event.error] || '음성을 인식하지 못했어요. 다시 말하거나 같은 칸에 직접 입력해 주세요.';
+      renderOwner();
+    };
+    recognition.onend = () => {
+      state.listening = false;
+      if (!receivedResult && !receivedError) state.error = '음성 인식이 끝났지만 말소리를 받지 못했어요. 마이크 권한을 확인하고 버튼을 누른 뒤 바로 말해 주세요.';
+      state.success = '';
+      renderOwner();
+    };
+    try { recognition.start(); renderOwner(); }
+    catch { state.listening = false; state.error = '마이크를 시작하지 못했어요. 주소창의 사이트 설정에서 마이크를 허용해 주세요.'; renderOwner(); }
   }
 
   async function applyCommand() {
