@@ -13,3 +13,5 @@
 .live-actions input{width:90px}
 .live-actions button{border:1px solid #d6e5d6;border-radius:8px;background:#edf4ec;color:#36714d;padding:8px 10px;font-weight:800;cursor:pointer}
 .live-actions button:disabled{opacity:.5}
+.live-empty-breads{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px;border:1px dashed #ddd3c6;border-radius:10px;background:#fffefa}
+.live-empty-breads p{margin:0;color:#756c62}
