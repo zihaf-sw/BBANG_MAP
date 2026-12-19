@@ -36,7 +36,7 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
     storeId: '', dayDocs: [], slots: [], pools: [], reservations: [], customerFeedback: [], materials: [], orderDrafts: [],
     selectedReservationId: '', currentReservation: null, reservationToken: new URLSearchParams(location.search).get('reservation') || '',
     pendingReservationToken: '', pendingMessageKeys: new Map(), replyDrafts: new Map(),
-    commandText: '', commandPreview: null, voiceEnabled: false, listening: false, voiceLocalReady: false, voiceNeedsInstall: false, voiceInstallBusy: false, busy: false,
+    commandText: '', commandPreview: null, voiceEnabled: false, listening: false, voiceTranscribing: false, busy: false,
     newBreadName: '', newBreadPrice: '', newBreadEmoji: '', newBreadPhoto: '', photoBusy: false, photoError: '',
     error: '', success: '', reservationError: '', agentTab: 'reservations', reservationFilter: 'active', inquiryFilter: 'unread',
     lastStockAction: null,
@@ -270,7 +270,7 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
       : preview?.kind === 'order' ? `${esc(preview.materialName)} ${number(preview.quantity)}${esc(preview.unit)} · 발주 초안` : '';
     const vendors = preview?.kind === 'order' && preview.vendors.length > 1 ? `<label>거래처 선택<select data-command-vendor>${preview.vendors.map(name => `<option value="${esc(name)}" ${state.commandVendor === name ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>` : '';
     const button = preview?.kind === 'stock' ? '재고에 반영' : preview?.kind === 'bread' ? '빵 등록 확인' : preview?.kind === 'reply' ? '답장 초안으로 넣기' : '발주 초안 저장';
-    return `<div class="agent-card"><span class="agent-kicker">VOICE ASSISTANT</span><h2>빵지도 도우미</h2><p class="agent-muted">빵을 새로 등록하거나 재고 추가·고객 답장·재료 발주를 말하거나 적어 주세요. 적용 전에 내용을 보여드려요.</p><form id="agentCommandForm" class="agent-command"><input name="command" aria-label="도우미에게 명령" value="${esc(state.commandText)}" placeholder="예: 뺑오쇼콜라 4,800원 5개 등록해줘"><button class="agent-secondary" type="button" data-agent-mic ${state.listening ? 'disabled' : ''}>${state.listening ? '듣는 중…' : '🎙️ 말하기'}</button><button class="agent-primary" type="submit">내용 확인</button></form><label class="agent-checkbox"><input type="checkbox" data-voice-feedback ${state.voiceEnabled ? 'checked' : ''}>음성으로 결과 듣기</label><div class="agent-voice-note">새 빵: “뺑 오 쇼콜라, 4천8백원, 5개 등록해줘”. 기존 빵: “소금빵 5개 추가”. 마이크 권한을 허용해 주세요. 브라우저 음성 서버가 연결되지 않으면 이 기기용 한국어 음성 기능을 설치해 다시 시도할 수 있어요.</div>${state.voiceNeedsInstall ? `<button class="agent-secondary" type="button" data-install-local-voice ${state.voiceInstallBusy ? 'disabled' : ''}>${state.voiceInstallBusy ? '한국어 음성 기능 준비 중…' : '이 기기에 한국어 음성 기능 설치'}</button>` : ''}${preview ? `<div class="agent-preview"><strong>${esc(preview.kind === 'stock' ? '재고 변경 확인' : preview.kind === 'bread' ? '새 빵 등록 확인' : preview.kind === 'reply' ? '고객 답장 확인' : '발주 초안 확인')}</strong><p>${target}</p>${vendors}<button class="agent-primary" type="button" data-apply-command ${state.busy ? 'disabled' : ''}>${button}</button></div>` : ''}${state.lastStockAction ? `<div class="agent-actions"><span>+${number(state.lastStockAction.amount)}개 반영됨</span><button type="button" data-undo-stock ${state.busy ? 'disabled' : ''}>방금 추가 되돌리기</button></div>` : ''}</div>`;
+    return `<div class="agent-card"><span class="agent-kicker">VOICE ASSISTANT</span><h2>빵지도 도우미</h2><p class="agent-muted">빵을 새로 등록하거나 재고 추가·고객 답장·재료 발주를 말하거나 적어 주세요. 적용 전에 내용을 보여드려요.</p><form id="agentCommandForm" class="agent-command"><input name="command" aria-label="도우미에게 명령" value="${esc(state.commandText)}" placeholder="예: 뺑오쇼콜라 4,800원 5개 등록해줘"><button class="agent-secondary" type="button" data-agent-mic>${state.listening ? '말씀 끝' : state.voiceTranscribing ? '분석 중…' : '🎙️ 말하기'}</button><button class="agent-primary" type="submit">내용 확인</button></form><label class="agent-checkbox"><input type="checkbox" data-voice-feedback ${state.voiceEnabled ? 'checked' : ''}>음성으로 결과 듣기</label><div class="agent-voice-note">새 빵: “뺑 오 쇼콜라, 4천8백원, 5개 등록해줘”. 기존 빵: “소금빵 5개 추가”. 첫 사용 시 인식 모델을 내려받고, 음성은 이 기기에서 분석해요. 말을 마치면 자동으로 인식합니다. 녹음 내용은 외부로 전송하지 않아요.</div>${preview ? `<div class="agent-preview"><strong>${esc(preview.kind === 'stock' ? '재고 변경 확인' : preview.kind === 'bread' ? '새 빵 등록 확인' : preview.kind === 'reply' ? '고객 답장 확인' : '발주 초안 확인')}</strong><p>${target}</p>${vendors}<button class="agent-primary" type="button" data-apply-command ${state.busy ? 'disabled' : ''}>${button}</button></div>` : ''}${state.lastStockAction ? `<div class="agent-actions"><span>+${number(state.lastStockAction.amount)}개 반영됨</span><button type="button" data-undo-stock ${state.busy ? 'disabled' : ''}>방금 추가 되돌리기</button></div>` : ''}</div>`;
   }
 
   function reservationMarkup(inquiries = false) {
@@ -516,84 +516,101 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
     speechSynthesis.speak(speech);
   }
 
-  function startVoice() {
-    if (state.listening) return;
-    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Recognition) { state.error = '이 브라우저는 음성 입력을 지원하지 않아요. 같은 칸에 직접 입력해 주세요.'; renderOwner(); return; }
-    const recognition = new Recognition();
-    const replyTargetId = state.selectedReservationId;
-    recognition.lang = 'ko-KR'; recognition.continuous = false; recognition.interimResults = false;
-    if (state.voiceLocalReady && 'processLocally' in recognition) recognition.processLocally = true;
-    let receivedResult = false;
-    let receivedError = false;
-    state.listening = true; state.error = ''; state.success = '';
-    recognition.onstart = () => { state.success = '듣고 있어요. 이제 빵 이름과 수량을 말해 주세요.'; renderOwner(); };
-    recognition.onresult = event => {
-      receivedResult = true;
-      state.commandText = Array.from(event.results).map(result => result[0]?.transcript || '').join(' ').trim();
-      state.listening = false; state.success = '';
-      prepareCommand(state.commandText, replyTargetId);
-      renderOwner();
-    };
-    recognition.onerror = event => {
-      receivedError = true; state.listening = false; state.success = '';
-      const messages = {
-        'not-allowed': '마이크 권한이 차단돼 있어요. 주소창의 사이트 설정에서 마이크를 허용한 뒤 다시 눌러 주세요.',
-        'service-not-allowed': '이 브라우저에서 음성 인식 서비스가 차단됐어요. 마이크 권한을 확인하거나 같은 칸에 직접 입력해 주세요.',
-        'audio-capture': '마이크를 찾지 못했어요. 기기 마이크 연결과 권한을 확인해 주세요.',
-        'network': '음성 인식 서버 연결에 실패했어요. 오프라인 한국어 음성 기능을 확인할게요.',
-        'language-not-supported': '이 기기에 한국어 음성 기능이 아직 없어요. 아래 버튼으로 설치해 주세요.',
-        'no-speech': '말소리가 감지되지 않았어요. 말하기를 누른 뒤 바로 말해 주세요.',
-        'aborted': '음성 입력이 중단됐어요. 다시 눌러 말해 주세요.',
-      };
-      state.error = messages[event.error] || '음성을 인식하지 못했어요. 다시 말하거나 같은 칸에 직접 입력해 주세요.';
-      renderOwner();
-      if (['network', 'language-not-supported'].includes(event.error) && typeof Recognition.available === 'function') void checkLocalVoice(Recognition);
-    };
-    recognition.onend = () => {
+  let voiceRecorder = null;
+  let voiceStream = null;
+  let voiceContext = null;
+  let voiceTimer = null;
+  let voiceChunks = [];
+  let voiceTarget = { reply: false, reservationId: '' };
+  let voiceAbortReason = '';
+
+  function stopVoiceCapture() {
+    clearInterval(voiceTimer); voiceTimer = null;
+    if (voiceRecorder?.state === 'recording') voiceRecorder.stop();
+    else {
+      voiceStream?.getTracks().forEach(track => track.stop()); voiceStream = null;
+      void voiceContext?.close?.(); voiceContext = null;
       state.listening = false;
-      if (!receivedResult && !receivedError) state.error = '음성 인식이 끝났지만 말소리를 받지 못했어요. 마이크 권한을 확인하고 버튼을 누른 뒤 바로 말해 주세요.';
+      renderOwner();
+    }
+  }
+
+  async function transcribeVoiceRecording(blob, target) {
+    state.error = ''; state.voiceTranscribing = true; state.success = '음성을 기기 안에서 분석하고 있어요. 첫 사용은 모델 준비로 시간이 더 걸릴 수 있어요.'; renderOwner();
+    try {
+      const { transcribeKorean } = await import('./voice-local.js');
+      const transcript = await transcribeKorean(blob, progress => {
+        if (progress?.status === 'progress' && Number.isFinite(progress.progress)) {
+          state.success = `한국어 음성 모델 준비 중… ${Math.round(progress.progress)}%`;
+          renderOwner();
+        }
+      });
+      if (target.reply) {
+        state.replyDrafts.set(target.reservationId, transcript);
+        state.success = '답장 내용을 음성으로 입력했어요. 확인하고 보내 주세요.';
+      } else {
+        state.commandText = transcript;
+        prepareCommand(transcript, target.reservationId);
+      }
+    } catch (error) {
+      state.error = error?.message || '기기 내 음성 분석을 시작하지 못했어요. 다시 시도해 주세요.';
       state.success = '';
+    } finally {
+      state.voiceTranscribing = false;
       renderOwner();
-    };
-    try { recognition.start(); renderOwner(); }
-    catch { state.listening = false; state.error = '마이크를 시작하지 못했어요. 주소창의 사이트 설정에서 마이크를 허용해 주세요.'; renderOwner(); }
+    }
   }
 
-  async function checkLocalVoice(Recognition) {
-    try {
-      const availability = await Recognition.available({ langs: ['ko-KR'], processLocally: true });
-      state.voiceLocalReady = availability === 'available';
-      state.voiceNeedsInstall = availability === 'downloadable';
-      if (state.voiceLocalReady) state.error = '이 기기에서 한국어 음성을 인식할 수 있어요. 말하기를 다시 눌러 주세요.';
-      else if (availability === 'downloadable') state.error = '한국어 음성 기능을 이 기기에 설치한 뒤 다시 시도할 수 있어요.';
-      else if (availability === 'downloading') state.error = '한국어 음성 기능을 준비 중이에요. 잠시 후 말하기를 다시 눌러 주세요.';
-      else state.error = '이 브라우저는 오프라인 한국어 인식을 지원하지 않아요. Chrome 최신 버전에서 다시 시도하거나 직접 입력해 주세요.';
-    } catch {
-      state.voiceNeedsInstall = false;
-      state.error = '음성 서버에 연결할 수 없고 이 브라우저의 오프라인 한국어 인식 상태도 확인하지 못했어요. 직접 입력해 주세요.';
+  function startVoice(reply = false) {
+    if (state.listening) { stopVoiceCapture(); return; }
+    if (state.voiceTranscribing) return;
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+      state.error = '이 브라우저는 음성 입력 녹음을 지원하지 않아요. Chrome을 사용하거나 직접 입력해 주세요.'; renderOwner(); return;
     }
+    state.listening = true; state.error = ''; state.success = '말씀해 주세요. 말을 마치면 잠시 뒤 자동으로 인식해요.';
+    voiceTarget = { reply, reservationId: state.selectedReservationId };
+    voiceChunks = [];
+    voiceAbortReason = '';
     renderOwner();
-  }
-
-  async function installLocalVoice() {
-    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Recognition || typeof Recognition.install !== 'function') {
-      state.voiceNeedsInstall = false;
-      state.error = '이 브라우저는 기기용 음성 기능 설치를 지원하지 않아요. Chrome 최신 버전에서 다시 시도하거나 직접 입력해 주세요.';
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(async stream => {
+      if (!state.listening) { stream.getTracks().forEach(track => track.stop()); return; }
+      voiceStream = stream;
+      const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(type => MediaRecorder.isTypeSupported?.(type));
+      voiceRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      voiceRecorder.ondataavailable = event => { if (event.data?.size) voiceChunks.push(event.data); };
+      voiceRecorder.onerror = () => { state.error = '마이크 녹음에 문제가 생겼어요. 마이크 권한을 확인하고 다시 눌러 주세요.'; state.success = ''; state.listening = false; stopVoiceCapture(); };
+      voiceRecorder.onstop = () => {
+        const blob = new Blob(voiceChunks, { type: voiceRecorder?.mimeType || 'audio/webm' });
+        voiceRecorder = null;
+        voiceStream?.getTracks().forEach(track => track.stop()); voiceStream = null;
+        void voiceContext?.close?.(); voiceContext = null;
+        state.listening = false;
+        if (voiceAbortReason) { state.error = voiceAbortReason; state.success = ''; renderOwner(); return; }
+        if (!blob.size) { state.error = '녹음된 소리가 없어요. 다시 눌러 말해 주세요.'; state.success = ''; renderOwner(); return; }
+        void transcribeVoiceRecording(blob, voiceTarget);
+      };
+      voiceRecorder.start(250);
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (AudioContextClass) {
+        voiceContext = new AudioContextClass();
+        const analyser = voiceContext.createAnalyser(); analyser.fftSize = 1024;
+        voiceContext.createMediaStreamSource(stream).connect(analyser);
+        const samples = new Float32Array(analyser.fftSize);
+        let heardVoice = false; let lastSoundAt = Date.now(); const startedAt = Date.now();
+        voiceTimer = setInterval(() => {
+          analyser.getFloatTimeDomainData(samples);
+          const rms = Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
+          if (rms > 0.018) { heardVoice = true; lastSoundAt = Date.now(); }
+          if ((heardVoice && Date.now() - lastSoundAt > 1300) || Date.now() - startedAt > 15000) stopVoiceCapture();
+          else if (!heardVoice && Date.now() - startedAt > 7000) { voiceAbortReason = '말소리가 감지되지 않았어요. 마이크를 확인하고 다시 말해 주세요.'; stopVoiceCapture(); }
+        }, 120);
+      }
+      state.success = '듣고 있어요. 말씀을 마치면 자동으로 인식합니다.'; renderOwner();
+    }).catch(error => {
+      state.listening = false; state.success = '';
+      state.error = error?.name === 'NotAllowedError' ? '이 사이트의 마이크 권한을 허용해 주세요.' : error?.name === 'NotFoundError' ? '사용할 마이크를 찾지 못했어요.' : '마이크를 열지 못했어요. 사이트 권한과 연결 상태를 확인해 주세요.';
       renderOwner();
-      return;
-    }
-    state.voiceInstallBusy = true; state.error = ''; state.success = ''; renderOwner();
-    try {
-      const installed = await Recognition.install({ langs: ['ko-KR'] });
-      state.voiceLocalReady = Boolean(installed);
-      state.voiceNeedsInstall = !installed;
-      state.success = installed ? '한국어 음성 기능을 설치했어요. 말하기를 다시 누르면 이 기기에서 인식해요.' : '';
-      if (!installed) state.error = '한국어 음성 기능을 설치하지 못했어요. 브라우저 업데이트를 확인하거나 직접 입력해 주세요.';
-    } catch {
-      state.error = '한국어 음성 기능 설치에 실패했어요. 브라우저 업데이트와 인터넷 연결을 확인해 주세요.';
-    } finally { state.voiceInstallBusy = false; renderOwner(); }
+    });
   }
 
   async function applyCommand() {
@@ -685,8 +702,7 @@ export function mountAgent({ db, auth, liveOwner, demo, getOwnerState, adjustSto
     }
     const select = event.target.closest('[data-select-reservation]');
     if (select) { state.selectedReservationId = select.dataset.selectReservation; renderOwner(); return; }
-    if (event.target.closest('[data-agent-mic]')) { startVoice(); return; }
-    if (event.target.closest('[data-install-local-voice]')) { void installLocalVoice(); return; }
+    if (event.target.closest('[data-agent-mic]')) { startVoice(Boolean(event.target.closest('#agentStaffReply'))); return; }
     const copyOrder = event.target.closest('[data-copy-order]');
     if (copyOrder) {
       const order = state.orderDrafts.find(item => item.id === copyOrder.dataset.copyOrder);
