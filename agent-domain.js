@@ -18,6 +18,24 @@ export const STATUS_NEXT = {
   confirmed: ['picked_up', 'cancelled', 'no_show'],
 };
 
+const PAIN_AU_CHOCOLAT = new Set([
+  '뺑오쇼콜라', '빵오쇼콜라', '뺑오쇼콜렛', '빵오쇼콜렛',
+  '뺑오초콜라', '빵오초콜라', '뺑오초콜렛', '빵오초콜렛',
+]);
+
+function normalizedBreadName(value) {
+  return String(value || '').normalize('NFKC').toLocaleLowerCase('ko-KR').replace(/[\s·._-]/g, '');
+}
+
+export function breadNameMatches(item, requestedName) {
+  const requested = normalizedBreadName(requestedName);
+  if (!requested) return false;
+  const names = [item?.name, ...(Array.isArray(item?.aliases) ? item.aliases : [])].map(normalizedBreadName);
+  if (names.includes(requested)) return true;
+  return PAIN_AU_CHOCOLAT.has(requested)
+    && names.some(name => PAIN_AU_CHOCOLAT.has(name));
+}
+
 export function kstDay(date = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 }
@@ -38,7 +56,7 @@ export function parseStockCommand(text, items) {
   if (!match) return { ok: false, error: '“소금빵 12개 추가”처럼 빵 이름과 숫자를 말해 주세요. “남았어”는 수량 설정으로 혼동될 수 있어 적용하지 않아요.' };
   const name = match[1].trim();
   const amount = Number(match[2]);
-  const found = items.filter(item => item.name === name || (Array.isArray(item.aliases) && item.aliases.includes(name)));
+  const found = items.filter(item => breadNameMatches(item, name));
   if (found.length !== 1 || amount < 1 || amount > 1000) return { ok: false, error: '등록된 빵 하나와 1~1000개 수량을 정확히 말해 주세요.' };
   return { ok: true, breadId: found[0].id, breadName: found[0].name, amount };
 }
