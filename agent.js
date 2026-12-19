@@ -1,6 +1,5 @@
 import { collection, doc, getDoc, onSnapshot, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc } from 'firebase/firestore';
 import { AUTO_MESSAGE, RESERVATION_STATUS, STATUS_NEXT, breadNameMatches, breadPhotoForName, inquiryCategory, kstDay, kstTime, parseBreadRegistrationCommand, parseOrderCommand, parseReplyDraft, parseStockCommand, pickupDate } from './agent-domain.js';
-import './agent.css';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const readableError = error => error?.code === 'permission-denied' ? '권한이나 예약 가능 조건을 확인해 주세요. 이미 마감됐을 수도 있어요.' : error?.message || '연결 상태를 확인해 주세요.';
