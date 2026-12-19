@@ -8,6 +8,8 @@
   <meta name="description" content="오늘 동네 빵집에 남아 있는 빵을 확인해 보세요.">
   <link rel="icon" type="image/png" href="assets/brand-pin.png">
   <link rel="apple-touch-icon" href="assets/brand-pin.png">
+  <link rel="stylesheet" href="live.css">
+  <link rel="stylesheet" href="agent.css">
   <title>빵지도 — 점주 관리</title>
   <style>
     :root{--paper:#f6f3ed;--card:#fffefa;--ink:#28221d;--muted:#827970;--line:#e8e1d7;--orange:#dc7042;--orange-dark:#aa4c25;--green:#417355;--green-bg:#eaf2e9;--red:#a14836;--shadow:0 8px 25px #43301b0a}
@@ -184,6 +186,7 @@
     window.addEventListener('storage',e=>{if(e.key===STORAGE_KEY&&e.newValue){try{stores=JSON.parse(e.newValue).concat(stores.filter(item=>item.store.live));data=activeStoreId?stores.find(x=>x.store.id===activeStoreId)||null:null;render()}catch{}}if(e.key===METRICS_KEY&&e.newValue){try{metricsByStore=JSON.parse(e.newValue);if(activeStoreId)metrics=metricsByStore[activeStoreId];render()}catch{}}});
     let requestedLiveStoreRestored=false;window.BbangDemo={setLiveStores(items){stores=stores.filter(s=>!s.store.live).concat(items);if(!requestedLiveStoreRestored&&requestedStoreId&&items.some(s=>s.store.id===requestedStoreId)){customerStoreId=requestedStoreId;requestedLiveStoreRestored=true}render()},selectStore(id){customerStoreId=id;activeFilter='all';history.replaceState(null,'',storeLink(id));render()},currentStore(){return stores.find(s=>s.store.id===customerStoreId)},render,toast,storeLink};render();if(isOwnerPage&&!new URLSearchParams(location.search).has('live')){$('loginPin').value='';$('loginDialog').showModal();$('loginPin').focus()}else if(requestedStoreId&&customerStoreId)requestAnimationFrame(()=>$('selectedStore').scrollIntoView({block:'start'}));setInterval(()=>{if(!$('adminView').classList.contains('active'))render()},60000);
   </script>
+  <script type="importmap">{"imports":{"firebase/app":"https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js","firebase/auth":"https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js","firebase/firestore":"https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js"}}</script>
   <script type="module" src="./live.js"></script>
 </body>
 </html>
