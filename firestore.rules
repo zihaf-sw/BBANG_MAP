@@ -238,6 +238,21 @@ service cloud.firestore {
           && getAfter(inventoryPath(storeId, breadId)).data.updatedAt == request.time
           && request.resource.data.availability == availability(getAfter(inventoryPath(storeId, breadId)).data);
       }
+      match /customerFeedback/{feedbackId} {
+        allow create: if published(storeId)
+          && feedbackId.size() >= 20 && feedbackId.size() <= 80
+          && request.resource.data.keys().hasAll(['text', 'status', 'createdAt', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['text', 'status', 'createdAt', 'updatedAt'])
+          && request.resource.data.text is string && request.resource.data.text.size() >= 2 && request.resource.data.text.size() <= 120
+          && request.resource.data.status == 'new'
+          && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
+        allow read: if member(storeId);
+        allow update: if member(storeId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && request.resource.data.status in ['seen', 'closed']
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if false;
+      }
       match /inventory/{breadId} {
         allow read: if member(storeId);
         allow create: if admin(storeId) && validInventory(request.resource.data)
