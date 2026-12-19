@@ -4,13 +4,14 @@ import { addDoc, collection, doc, getDoc, onSnapshot, query, runTransaction, ser
 import { getFirestore } from 'firebase/firestore';
 import { mountAgent } from './agent.js';
 
+const env = import.meta.env || {};
 const config = {
   // Firebase web-app configuration is public by design; Firestore rules protect data.
   // Keep Vite overrides for local/staging projects, with the bread-map app as default.
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyDmTYOhnbxClq9RrGBykGj_OGvKp6FF_e0',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'bread-map-5d134.firebaseapp.com',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'bread-map-5d134',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:440291031103:web:30855fb864ca8d86c3a08a',
+  apiKey: env.VITE_FIREBASE_API_KEY || 'AIzaSyDmTYOhnbxClq9RrGBykGj_OGvKp6FF_e0',
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'bread-map-5d134.firebaseapp.com',
+  projectId: env.VITE_FIREBASE_PROJECT_ID || 'bread-map-5d134',
+  appId: env.VITE_FIREBASE_APP_ID || '1:440291031103:web:30855fb864ca8d86c3a08a',
 };
 const configured = Object.values(config).every(Boolean);
 const demo = window.BbangDemo;
@@ -138,7 +139,7 @@ if (configured) {
   const app = initializeApp(config);
   auth = getAuth(app);
   db = getFirestore(app);
-  if (import.meta.env.VITE_FIREBASE_EMULATORS === '1') {
+  if (env.VITE_FIREBASE_EMULATORS === '1') {
     const { connectAuthEmulator } = await import('firebase/auth');
     const { connectFirestoreEmulator } = await import('firebase/firestore');
     connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
