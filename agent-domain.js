@@ -36,6 +36,16 @@ export function breadNameMatches(item, requestedName) {
     && names.some(name => PAIN_AU_CHOCOLAT.has(name));
 }
 
+export function breadPhotoForName(name) {
+  const value = normalizedBreadName(name);
+  if (/뺑오쇼콜라|빵오쇼콜라|크루아상|크로와상|데니시|페이스트리/.test(value)) return 0;
+  if (/소금빵|시오빵|롤빵/.test(value)) return 1;
+  if (/단팥|팥빵|앙금|모카빵/.test(value)) return 3;
+  if (/스콘|쿠키|마들렌|휘낭시에/.test(value)) return 4;
+  if (/바게트|치아바타|깜빠뉴/.test(value)) return 5;
+  return 2;
+}
+
 export function kstDay(date = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 }
@@ -59,6 +69,37 @@ export function parseStockCommand(text, items) {
   const found = items.filter(item => breadNameMatches(item, name));
   if (found.length !== 1 || amount < 1 || amount > 1000) return { ok: false, error: '등록된 빵 하나와 1~1000개 수량을 정확히 말해 주세요.' };
   return { ok: true, breadId: found[0].id, breadName: found[0].name, amount };
+}
+
+export function parseBreadRegistrationCommand(text, items = []) {
+  const value = String(text || '').trim().replace(/(\d),(?=\d)/g, '$1').replace(/[,.!?。]/g, ' ').replace(/\s+/g, ' ');
+  // Keep the command structured so dictated words are not mistaken for a price or quantity.
+  const match = value.match(/^(.+?)\s+([0-9천백십만영공일이삼사오육칠팔구]+)\s*원\s+(?:(?:재고\s*)?(\d{1,3})\s*개\s*)?(?:등록|추가\s*등록)(?:해|해줘|해주세요)?$/);
+  if (!match) return { ok: false, error: '“뺑오쇼콜라 4,800원 5개 등록해줘”처럼 빵 이름·가격·초기 수량을 말해 주세요.' };
+  const name = match[1].trim().replace(/^(?:새\s*)/, '');
+  const price = parseSpokenPrice(match[2]);
+  const initialQty = Number(match[3] || 0);
+  if (!name || name.length > 24 || !match[2] || !Number.isInteger(price) || price < 0 || price > 1000000 || initialQty > 1000) {
+    return { ok: false, error: '빵 이름, 0~1,000,000원 가격, 0~1,000개 초기 수량을 확인해 주세요.' };
+  }
+  if (items.some(item => breadNameMatches(item, name))) return { ok: false, error: '같은 이름의 빵이 이미 있어요. 등록된 빵은 “빵 이름 5개 추가”로 재고를 늘려 주세요.' };
+  return { ok: true, name, price, initialQty, emoji: '🥐' };
+}
+
+function parseSpokenPrice(raw) {
+  const token = String(raw || '').replaceAll(',', '');
+  if (/^\d+$/.test(token)) return Number(token);
+  const digit = { 영: 0, 공: 0, 일: 1, 이: 2, 삼: 3, 사: 4, 오: 5, 육: 6, 칠: 7, 팔: 8, 구: 9 };
+  let total = 0; let section = 0; let current = 0;
+  for (const char of token) {
+    if (char in digit) current = digit[char];
+    else if (char === '십') { section += (current || 1) * 10; current = 0; }
+    else if (char === '백') { section += (current || 1) * 100; current = 0; }
+    else if (char === '천') { section += (current || 1) * 1000; current = 0; }
+    else if (char === '만') { total += (section + current || 1) * 10000; section = 0; current = 0; }
+    else return NaN;
+  }
+  return total + section + current;
 }
 
 export function parseReplyDraft(text) {
