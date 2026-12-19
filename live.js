@@ -6,10 +6,12 @@ import { getFirestore } from 'firebase/firestore';
 import { mountAgent } from './agent.js';
 
 const config = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+  // Firebase web-app configuration is public by design; Firestore rules protect data.
+  // Keep Vite overrides for local/staging projects, with the bread-map app as default.
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyDmTYOhnbxClq9RrGBykGj_OGvKp6FF_e0',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'bread-map-5d134.firebaseapp.com',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'bread-map-5d134',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:440291031103:web:30855fb864ca8d86c3a08a',
 };
 const configured = Object.values(config).every(Boolean);
 const demo = window.BbangDemo;
