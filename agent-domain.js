@@ -38,7 +38,7 @@ export function breadNameMatches(item, requestedName) {
 
 export function breadPhotoForName(name) {
   const value = normalizedBreadName(name);
-  if (/뺑오쇼콜라|빵오쇼콜라|크루아상|크로와상|데니시|페이스트리/.test(value)) return 0;
+  if (/뺑오쇼콜라|빵오쇼콜라|뺑오쇼콜렛|빵오쇼콜렛|뺑오초콜라|빵오초콜라|크루아상|크로와상|데니시|페이스트리/.test(value)) return 0;
   if (/소금빵|시오빵|롤빵/.test(value)) return 1;
   if (/단팥|팥빵|앙금|모카빵/.test(value)) return 3;
   if (/스콘|쿠키|마들렌|휘낭시에/.test(value)) return 4;
