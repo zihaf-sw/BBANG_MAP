@@ -6,6 +6,8 @@
 .live-login label{display:grid;gap:6px;font-weight:800;color:#655c52}
 .live-login input,.live-actions input{border:1px solid #ddd3c6;border-radius:8px;padding:11px;font:inherit;min-width:0}
 .live-owner-head{display:flex;justify-content:space-between;align-items:start;gap:12px}
+.live-owner-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.live-owner-actions [data-open-bread-settings]{white-space:nowrap}
 .live-owner-head p{color:#756c62}
 .live-message{padding:10px 12px;border-radius:8px;background:#fff1e8;color:#914727}
 .live-bread small{display:block;margin-top:6px;color:#756c62}
@@ -15,3 +17,4 @@
 .live-actions button:disabled{opacity:.5}
 .live-empty-breads{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px;border:1px dashed #ddd3c6;border-radius:10px;background:#fffefa}
 .live-empty-breads p{margin:0;color:#756c62}
+@media(max-width:640px){.live-owner-head{flex-direction:column}.live-owner-actions{width:100%;justify-content:flex-start}.live-owner-actions button{flex:1}}
